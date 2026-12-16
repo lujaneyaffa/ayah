@@ -25,7 +25,7 @@ A **free, fast, dependency-free static PWA** — no build step, no ads, works of
    your devices to get the update.
 
 ## What it does
-- **Read** — one ayah at a time (Arabic + Saheeh International translation,
+- **Read** — one ayah at a time (Arabic + Saheeh International English with footnotes, built in,
   footnote markers stripped for clean reading), Previous / Next / Shuffle,
   arrow-key navigation, a new "daily verse" each day,
   plus **surah + ayah dropdowns** to jump anywhere in the Qur'an
@@ -57,7 +57,7 @@ A **free, fast, dependency-free static PWA** — no build step, no ads, works of
   rather than at fixed intervals — measured on real recitation of real pages
   this took correctly-recited words marked right from ~92% to ~99%, and a stretch
   where the model drops a phrase is automatically re-checked in finer pieces.
-- **Offline** — service worker caches the shell + viewed verses and audio links;
+- **Offline** — the whole text is built in; the service worker caches the app and recently played audio (one week at most);
   curated verses work with no internet; tafsir caches recently viewed verses
 - **Installable PWA** + light/dark themes
 - **Refresh button** (↻ in the top bar) — tap anytime to check for a new build,
@@ -80,7 +80,7 @@ python3 -m http.server 8137
 ### Real home-screen widget on iPhone (free)
 iOS only lets *native* apps have widgets — but the free **Scriptable** app can run
 our widget script and put a **live daily-ayah widget** on your home screen
-(same verse the app shows, Arabic + Saheeh translation, big Western ayah number,
+(same verse the app shows, Arabic + translation, big Western ayah number,
 offline cache, tap opens the app):
 
 1. Open **https://lujaneyaffa.github.io/ayah/widget-install.html** on your iPhone.
@@ -109,15 +109,16 @@ macOS 15.6 supports Safari web widgets:
 |---|---|
 | `index.html` | App shell + metadata |
 | `styles.css` | Design (light/dark auto) |
-| `app.js` | Logic + full 114-surah index + offline verses + all in-app wording |
+| `app.js` | Logic + full 114-surah index + all in-app wording |
 | `manifest.webmanifest` | PWA manifest |
 | `sw.js` | Service worker (offline) |
 | `icons/` | App icons (SVG sources + PNGs) |
+| `vendor/asr-4.2.0/` | Speech library for the memorization checker (built by `tools/build_asr_vendor.sh`) |
 | `models/tarteel-whisper-quran/` | Quantized ONNX Quran-recitation model for the memorization checker |
 | `test.js` | Node tests |
 
 ## Data & privacy
-Quran text from the public Quran.com API. Memorized list + last verse live
+Arabic text: Tanzil Project (CC BY 3.0). English: Saheeh International (Noor International Center), from QuranEnc.com v1.1.2. Both are built by `tools/build_quran_data.py`. Audio and tafsir: Quran.com / Quran Foundation. Memorized list + last verse live
 only in your browser's `localStorage` — nothing leaves the device unless
 you log in to an account (below).
 

@@ -1,0 +1,3 @@
+transformers.js 4.2.0 (Hugging Face), Apache License 2.0, see LICENSE-transformers.txt
+ONNX Runtime Web (Microsoft), MIT License: https://github.com/microsoft/onnxruntime/blob/main/LICENSE
+Built by tools/build_asr_vendor.sh

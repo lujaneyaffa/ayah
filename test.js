@@ -33,9 +33,9 @@ vm.createContext(sandbox);
 vm.runInContext(code, sandbox);
 
 const {
-  SURAHS, FALLBACK, TOTAL_VERSES, keyFromIndex, indexFromKey, dailyVerseKey, parseKey
+  SURAHS, TOTAL_VERSES, keyFromIndex, indexFromKey, dailyVerseKey, parseKey
 } = vm.runInContext(
-  "({SURAHS, FALLBACK, TOTAL_VERSES, keyFromIndex, indexFromKey, dailyVerseKey, parseKey})",
+  "({SURAHS, TOTAL_VERSES, keyFromIndex, indexFromKey, dailyVerseKey, parseKey})",
   sandbox
 );
 
@@ -54,11 +54,12 @@ for (let i = 0; i < TOTAL_VERSES; i++) {
 }
 check("Index<->key round-trips all 6236 verses", roundTrip);
 
-const keysOk = Object.keys(FALLBACK).every(k => {
-  const p = parseKey(k);
-  return p.chapter >= 1 && p.chapter <= 114 && p.ayah >= 1 && p.ayah <= SURAHS[p.chapter - 1].ayahCount;
-});
-check("All fallback verse keys exist in the corpus", keysOk);
+const AR = JSON.parse(fs.readFileSync("data/quran-ar.json", "utf8"));
+const EN = JSON.parse(fs.readFileSync("data/quran-en.json", "utf8"));
+check("Built-in Arabic has all 6236 ayahs", Object.keys(AR.ayahs).length === 6236 && Object.values(AR.ayahs).every(Boolean));
+check("Built-in English has all 6236 ayahs", Object.keys(EN.ayahs).length === 6236 && Object.values(EN.ayahs).every(Boolean));
+check("Tanzil copyright notice travels with the Arabic", /Tanzil Project/.test(AR.notice) && /CHANGING IT IS NOT ALLOWED/.test(AR.notice));
+check("604 Mushaf pages, in order", AR.pages.length === 604 && AR.pages.every((k, i) => !i || indexFromKey(k) > indexFromKey(AR.pages[i - 1])));
 
 const dk = dailyVerseKey();
 const dp = parseKey(dk);
@@ -106,18 +107,12 @@ function OFFSETS_END() {
 
 console.log("\n--- Integration: verse loading pipeline ---");
 (async () => {
-  // Fake a real Quran.com response (same shape as verified via curl)
-  const fakeResponse = {
-    verse: {
-      verse_key: "1:5",
-      text_imlaei: "إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ",
-      translations: [{ resource_id: 20, text: "It is You we worship and You we ask for help." }]
-    }
-  };
-
+  // The text comes from the app's own files; only tafsir goes to the network.
+  const asked = [];
   sandbox.fetch = (url) => {
-    if (url.includes("by_key/1:5")) {
-      return Promise.resolve({ ok: true, json: () => Promise.resolve(fakeResponse) });
+    asked.push(url);
+    if (url.startsWith("./data/")) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(JSON.parse(fs.readFileSync(url, "utf8"))) });
     }
     if (url.includes("/tafsirs/169/by_ayah/1:5")) {
       return Promise.resolve({
@@ -128,21 +123,24 @@ console.log("\n--- Integration: verse loading pipeline ---");
     return Promise.reject(new Error("network down"));
   };
 
-  const { loadVerse, loadTafsir } = vm.runInContext("({loadVerse, loadTafsir})", sandbox);
+  const { loadVerse, loadTafsir, loadPage, splitWords } = vm.runInContext("({loadVerse, loadTafsir, loadPage, splitWords})", sandbox);
 
-  // 1) network path
-  const fromNetwork = await loadVerse("1:5");
-  check("Online verse loads Arabic from API", fromNetwork.ar.includes("إِيَّاكَ"));
-  check("Online verse loads English translation", fromNetwork.en.includes("It is You we worship"));
-
-  // 2) fallback path (no network, but curated verse exists)
-  const fromFallback = await loadVerse("2:286");
-  check("Offline curated verse falls back", fromFallback.ar.length > 10 && fromFallback.en.length > 10);
-
-  // 3) truly unavailable verse offline -> throws
-  let threw = false;
-  try { await loadVerse("3:200"); } catch { threw = true; }
-  check("Missing verse throws when offline (graceful error state)", threw);
+  const v15 = await loadVerse("1:5");
+  check("Verse loads Arabic", v15.words.map((w) => w.text).join(" ") === AR.ayahs["1:5"]);
+  check("Verse loads the Saheeh International English", v15.en === "It is You we worship and You we ask for help.");
+  check("QuranEnc information and version travel with the English", /PLEASE DON'T REMOVE/.test(EN.info) && EN.version === "1.1.2");
+  check("Every footnote mark has its footnote", Object.keys(EN.ayahs).every((k) =>
+    (EN.ayahs[k].match(/\[\d+\]/g) || []).join() === ((EN.notes[k] || "").match(/^\s*\[\d+\]/gm) || []).map((m) => m.trim()).join()));
+  check("Words are numbered from 1", v15.words.length === 4 && v15.words[0].position === 1 && v15.words[3].position === 4);
+  check("Reading asks Quran.com for nothing", asked.every((u) => u.startsWith("./data/")));
+  const p1 = await loadPage(1);
+  const p604 = await loadPage(604);
+  check("Page 1 is Al-Fatihah", p1.verses.length === 7 && p1.verses[0].key === "1:1");
+  check("Page 604 ends the Quran", p604.verses[p604.verses.length - 1].key === "114:6");
+  check("A pause mark stays with its word", splitWords(AR.ayahs["2:255"], "2:255").every((w) => /[\u0621-\u064a]/.test(w.text)));
+  check("The calling ya is counted with the name", /^\S+ \S+$/.test(splitWords(AR.ayahs["2:21"], "2:21")[0].text));
+  check("Splitting into words changes no text",
+    Object.entries(AR.ayahs).every(([k, t]) => splitWords(t, k).map((w) => w.text).join(" ") === t.split(/\s+/).filter(Boolean).join(" ")));
 
   // 4) tafsir: flattened + footnote-free, and cached
   const tf1 = await loadTafsir("1:5");
@@ -274,17 +272,6 @@ console.log("\n--- Integration: verse loading pipeline ---");
   check("pickActiveWord with no data returns 0", pick(null, 100) === 0);
   check("a split word still highlights as one word at both spans",
     pick(sSplit, 2500) === 2 && pick(sSplit, 3500) === 2);
-  const wl = vm.runInContext("wordListFromApi", sandbox);
-  const apiWords = [
-    { char_type_name: "word", position: 1, text: "ذَٰلِكَ" },
-    { char_type_name: "end", position: 2, text: "﴿١﴾" },
-    { char_type_name: "word", position: 3, text: "ٱلْكِتَـٰبُ" }
-  ];
-  const wlOut = wl(apiWords);
-  check("word list keeps only renderable words (drops the ayah medallion)",
-    wlOut.length === 2 && wlOut[0].position === 1 && wlOut[1].position === 3);
-  check("word list tolerates garbage input", wl(null).length === 0 && wl(undefined).length === 0);
-
   // --- Offline + reconnect (v32) ---
   const upd = vm.runInContext("updateDecision", sandbox);
   check("reconnect: a newer remote version triggers a reload",

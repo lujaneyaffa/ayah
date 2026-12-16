@@ -20,6 +20,7 @@ const boxes = { "#dispEn": makeCheckbox(), "#dispAr": makeCheckbox(), "#dispTafs
 
 const document = {
   createElement() { return makeEl(); },
+  createTextNode(t) { return { textContent: t }; },
   addEventListener() {},
   querySelector(s) { if (boxes[s]) return boxes[s]; return makeEl(); },
   querySelectorAll() { return []; }
@@ -66,8 +67,10 @@ check("refresh sets tafsir checked", boxes["#dispTafsir"].checked === true);
 
 // renderRead respects each checkbox (esp. the Arabic one)
 (async () => {
-  // give the sandbox a fetch that resolves "not ok" so loadVerse falls back gracefully
-  sandbox.fetch = () => Promise.resolve({ ok: false, status: 0, json: () => Promise.resolve({}) });
+  // the built-in text is read from disk; anything on the network fails
+  sandbox.fetch = (url) => url.startsWith("./data/")
+    ? Promise.resolve({ ok: true, json: () => Promise.resolve(JSON.parse(fs.readFileSync(url, "utf8"))) })
+    : Promise.resolve({ ok: false, status: 0, json: () => Promise.resolve({}) });
 
   // Case A: only Arabic → arabic visible, translation + tafsir hidden
   vm.runInContext("state.display = ['ar']", sandbox);
@@ -78,8 +81,7 @@ check("refresh sets tafsir checked", boxes["#dispTafsir"].checked === true);
   check("renderRead: ar-only → english hidden", domA.en.hidden === true);
   check("renderRead: ar-only → tafsir hidden", domA.tf.hidden === true);
 
-  // Case B: all three → everything visible (verse injected so the badge path runs)
-  vm.runInContext("verseCache[state.currentKey] = { ar: 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ', en: 'In the name of Allah, the Entirely Merciful, the Especially Merciful.', key: state.currentKey }", sandbox);
+  // Case B: all three → everything visible
   vm.runInContext("state.display = ['en','ar','tafsir']", sandbox);
   await vm.runInContext("renderRead()", sandbox);
   await new Promise((r) => setTimeout(r, 10));

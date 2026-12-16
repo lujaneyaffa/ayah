@@ -370,6 +370,14 @@ main { display: block; }
   padding: 0 4px;
   overflow-wrap: anywhere;
 }
+.verse-notes {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.verse-notes summary { text-align: center; cursor: pointer; }
+.verse-notes p { margin: 8px 4px 0; white-space: pre-line; overflow-wrap: anywhere; }
 .verse-meta {
   text-align: center;
   font-size: 12.5px;

@@ -1,18 +1,16 @@
-/* Ayah service worker — network-first for the shell (so updates flow),
-   network-first for Quran.com data + word timings, cache-first for recitation
-   audio (offline playback of ayahs you've played), cache fallback everywhere */
-const VERSION = "v53";
+/* Service worker — network-first for the shell and the built-in Quran text
+   (so updates flow), cache-first for recitation audio (replay of ayahs you've
+   played, kept for a week at most), cache fallback everywhere */
+const VERSION = "v55";
 const SHELL_CACHE = `ayah-shell-${VERSION}`;
-const API_CACHE = `ayah-api-${VERSION}`;
 const AUDIO_CACHE = `ayah-audio-${VERSION}`;
 // Memorization-check model + inference library: a ~100MB one-time download.
 // Deliberately NOT versioned with the app — it doesn't change on every
 // deploy, and re-downloading 100MB on every unrelated app update would be
-// awful. Served cache-first since jsdelivr URLs are pinned to exact versions
-// (immutable) and the model files under /models/ only change if we ship a
+// awful. Served cache-first: the library sits in a folder named after its
+// version, and the model files under /models/ only change if we ship a
 // different model, in which case the path itself would change.
 const ASR_CACHE = "ayah-asr-v1";
-const ASR_HOSTS = new Set(["cdn.jsdelivr.net"]);
 /* Recitation audio CDNs used by the app. Played ayahs are stored so playback
    keeps working with no connection. */
 const AUDIO_HOSTS = new Set([
@@ -23,6 +21,7 @@ const AUDIO_HOSTS = new Set([
   "everyayah.com"
 ]);
 const AUDIO_MAX_ENTRIES = 80; // keep roughly the last ~80 played ayahs
+const AUDIO_MAX_AGE = 7 * 24 * 60 * 60 * 1000; // Quran Foundation terms
 
 const SHELL_ASSETS = [
   "./",
@@ -34,6 +33,9 @@ const SHELL_ASSETS = [
   "./fonts/nunito-latin-wght-normal.woff2",
   "./fonts/amiri-quran-arabic-400-normal.woff2",
   "./app.js",
+  "./data/quran-ar.json",
+  "./data/quran-en.json",
+  "./terms.html",
   "./manifest.webmanifest",
   "./icons/icon.svg",
   "./icons/icon-192.png",
@@ -50,26 +52,43 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  const keep = new Set([SHELL_CACHE, API_CACHE, AUDIO_CACHE, ASR_CACHE]);
+  const keep = new Set([SHELL_CACHE, AUDIO_CACHE, ASR_CACHE]);
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(keys.filter((k) => !keep.has(k)).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
+    ).then(dropOldAsrLibrary).then(() => self.clients.claim())
   );
 });
 
+// The library used to come from jsDelivr; drop those stored copies.
+async function dropOldAsrLibrary() {
+  const cache = await caches.open(ASR_CACHE);
+  const keys = await cache.keys();
+  await Promise.all(keys.filter((r) => new URL(r.url).hostname === "cdn.jsdelivr.net").map((r) => cache.delete(r)));
+}
+
 const audioFills = new Map(); // file url -> in-flight fill, so parallel Range requests share ONE download
+
+const audioExpired = (res) => !(Date.now() - Number(res.headers.get("x-saved-at")) < AUDIO_MAX_AGE);
+
+async function freshAudio(cache, url) {
+  const hit = await cache.match(url);
+  if (hit && audioExpired(hit)) { await cache.delete(url); return null; }
+  return hit || null;
+}
 
 function fillAudioCache(fileUrl) {
   if (audioFills.has(fileUrl)) return audioFills.get(fileUrl);
   const job = (async () => {
     const cache = await caches.open(AUDIO_CACHE);
-    if (await cache.match(fileUrl)) return;
+    if (await freshAudio(cache, fileUrl)) return;
     // Let the streaming response the player is waiting on get the bandwidth first.
     await new Promise((r) => setTimeout(r, 1500));
     const res = await fetch(fileUrl);
     if (!res || !res.ok || res.status !== 200) return;
-    await cache.put(fileUrl, res);
+    const headers = new Headers(res.headers);
+    headers.set("x-saved-at", String(Date.now()));
+    await cache.put(fileUrl, new Response(await res.blob(), { status: 200, headers }));
     const keys = await cache.keys();
     if (keys.length > AUDIO_MAX_ENTRIES) {
       for (const k of keys.slice(0, keys.length - AUDIO_MAX_ENTRIES)) await cache.delete(k);
@@ -108,24 +127,6 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
 
-  // Quran.com data (verses/translations) + qurancdn word timings:
-  // network-first, cache fallback (works offline for seen verses)
-  if (req.method === "GET" &&
-      (url.hostname === "api.quran.com" || url.hostname === "api.qurancdn.com")) {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(API_CACHE).then((c) => c.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match(req))
-    );
-    return;
-  }
-
   // Recitation audio. Cache HIT: served from the stored full body, with
   // Range requests sliced by hand into proper 206s (the Cache API's own Range
   // support is inconsistent across engines, and a plain 200 handed back for a
@@ -139,7 +140,7 @@ self.addEventListener("fetch", (event) => {
   if (req.method === "GET" && AUDIO_HOSTS.has(url.hostname)) {
     event.respondWith((async () => {
       const cache = await caches.open(AUDIO_CACHE);
-      const full = await cache.match(req.url);
+      const full = await freshAudio(cache, req.url);
       if (full) return serveAudioFromCache(full, req);
       try { event.waitUntil(fillAudioCache(req.url)); } catch { fillAudioCache(req.url); }
       return fetch(req);
@@ -147,27 +148,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // ASR inference library (jsdelivr, exact version pinned in the URL — safe
-  // to cache forever, never needs revalidation).
-  if (req.method === "GET" && ASR_HOSTS.has(url.hostname)) {
-    event.respondWith(
-      caches.open(ASR_CACHE).then(async (cache) => {
-        const hit = await cache.match(req);
-        if (hit) return hit;
-        const res = await fetch(req);
-        if (res && res.ok) cache.put(req, res.clone()).catch(() => {});
-        return res;
-      })
-    );
-    return;
-  }
-
   // Same-origin requests
   if (url.origin === self.location.origin) {
-    // Memorization-check model files: cache-first, once and done — see the
+    // Memorization-check model and library files: cache-first, once and done — see the
     // ASR_CACHE comment above for why these skip the network-first path
     // every other same-origin asset gets below.
-    if (url.pathname.includes("/models/")) {
+    if (url.pathname.includes("/models/") || url.pathname.includes("/vendor/")) {
       event.respondWith(
         caches.open(ASR_CACHE).then(async (cache) => {
           const hit = await cache.match(req);

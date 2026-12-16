@@ -1,8 +1,8 @@
 "use strict";
 
 /* ================================================================
-   Ayah — Quran Verse Widget (local rebuild, fully self-owned)
-   Data: Quran.com public API. Offline fallback: curated verses.
+   12 Years — memorize the Quran one ayah at a time
+   Text: built in (Tanzil Arabic, Saheeh International English). Audio and tafsir: Quran.com.
    ================================================================ */
 
 /* ---------- All 114 surahs: [id, english name, arabic name, ayah count, Meccan?] ---------- */
@@ -51,103 +51,30 @@ const SURAH_RAW_2 = [
   [112, "Al-Ikhlas", "الإخلاص", 4, true], [113, "Al-Falaq", "الفلق", 5, true], [114, "An-Nas", "الناس", 6, true]
 ];
 SURAHS.push(...SURAH_RAW_2.map(([id, name, arabic, ayahCount, meccan]) => ({ id, name, arabic, ayahCount, meccan })));
-/* ---------- Offline fallback verses (Arabic simplified + English translation) ---------- */
-const FALLBACK = {
-  "1:1":  { ar: "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ",
-            en: "In the name of Allah, the Entirely Merciful, the Especially Merciful." },
-  "1:2":  { ar: "الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ",
-            en: "All praise is due to Allah, Lord of the worlds." },
-  "1:5":  { ar: "إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ",
-            en: "It is You we worship and You we ask for help." },
-  "2:152":{ ar: "فَاذْكُرُونِي أَذْكُرْكُمْ وَاشْكُرُوا لِي وَلَا تَكْفُرُونِ",
-            en: "So remember Me; I will remember you. And be grateful to Me and do not deny Me." },
-  "2:153":{ ar: "يَا أَيُّهَا الَّذِينَ آمَنُوا اسْتَعِينُوا بِالصَّبْرِ وَالصَّلَاةِ ۚ إِنَّ اللَّهَ مَعَ الصَّابِرِينَ",
-            en: "O you who have believed, seek help through patience and prayer. Indeed, Allah is with the patient." },
-  "2:185":{ ar: "شَهْرُ رَمَضَانَ الَّذِي أُنزِلَ فِيهِ الْقُرْآنُ هُدًى لِّلنَّاسِ وَبَيِّنَاتٍ مِّنَ الْهُدَىٰ وَالْفُرْقَانِ",
-            en: "The month of Ramadan is that in which was revealed the Qur'an — a guidance for the people and clear proofs of guidance and the criterion." },
-  "2:186":{ ar: "وَإِذَا سَأَلَكَ عِبَادِي عَنِّي فَإِنِّي قَرِيبٌ ۖ أُجِيبُ دَعْوَةَ الدَّاعِ إِذَا دَعَانِ",
-            en: "And when My servants ask you concerning Me — indeed I am near. I respond to the invocation of the supplicant when he calls upon Me." },
-  "2:255":{ ar: "اللَّهُ لَا إِلَٰهَ إِلَّا هُوَ الْحَيُّ الْقَيُّومُ ۚ لَا تَأْخُذُهُ سِنَةٌ وَلَا نَوْمٌ ۚ لَّهُ مَا فِي السَّمَاوَاتِ وَمَا فِي الْأَرْضِ ۗ مَن ذَا الَّذِي يَشْفَعُ عِندَهُ إِلَّا بِإِذْنِهِ ۚ يَعْلَمُ مَا بَيْنَ أَيْدِيهِمْ وَمَا خَلْفَهُمْ ۖ وَلَا يُحِيطُونَ بِشَيْءٍ مِّنْ عِلْمِهِ إِلَّا بِمَا شَاءَ ۚ وَسِعَ كُرْسِيُّهُ السَّمَاوَاتِ وَالْأَرْضَ ۖ وَلَا يَئُودُهُ حِفْظُهُمَا ۚ وَهُوَ الْعَلِيُّ الْعَظِيمُ",
-            en: "Allah — there is no deity except Him, the Ever-Living, the Sustainer of all existence. Neither drowsiness overtakes Him nor sleep. To Him belongs whatever is in the heavens and whatever is on the earth. Who is it that can intercede with Him except by His permission? He knows what is before them and what will be after them, and they encompass not a thing of His knowledge except what He wills. His Kursi extends over the heavens and the earth, and their preservation tires Him not. And He is the Most High, the Most Great." },
-  "2:286":{ ar: "لَا يُكَلِّفُ اللَّهُ نَفْسًا إِلَّا وُسْعَهَا ۚ لَهَا مَا كَسَبَتْ وَعَلَيْهَا مَا اكْتَسَبَتْ",
-            en: "Allah does not charge a soul except with what it can bear. It will have the consequence of what good it has gained, and it will bear the consequence of what evil it has earned." },
-  "3:139":{ ar: "وَلَا تَهِنُوا وَلَا تَحْزَنُوا وَأَنتُمُ الْأَعْلَوْنَ إِن كُنتُم مُّؤْمِنِينَ",
-            en: "So do not weaken and do not grieve, and you will be superior if you are true believers." },
-  "3:173":{ ar: "الَّذِينَ قَالَ لَهُمُ النَّاسُ إِنَّ النَّاسَ قَدْ جَمَعُوا لَكُمْ فَاخْشَوْهُمْ فَزَادَهُمْ إِيمَانًا وَقَالُوا حَسْبُنَا اللَّهُ وَنِعْمَ الْوَكِيلُ",
-            en: "Those to whom people said: Indeed, the people have gathered against you, so fear them. But it increased them in faith, and they said: Allah is sufficient for us, and He is the best Disposer of affairs." },
-  "13:28":{ ar: "الَّذِينَ آمَنُوا وَتَطْمَئِنُّ قُلُوبُهُم بِذِكْرِ اللَّهِ ۗ أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ",
-            en: "Those who have believed and whose hearts are assured by the remembrance of Allah. Unquestionably, by the remembrance of Allah hearts are assured." }
-};
-const FALLBACK_2 = {
-  "20:14":{ ar: "إِنَّنِي أَنَا اللَّهُ لَا إِلَٰهَ إِلَّا أَنَا فَاعْبُدْنِي وَأَقِمِ الصَّلَاةَ لِذِكْرِي",
-            en: "Indeed, I am Allah. There is no deity except Me, so worship Me and establish prayer for My remembrance." },
-  "21:87":{ ar: "لَا إِلَٰهَ إِلَّا أَنتَ سُبْحَانَكَ إِنِّي كُنتُ مِنَ الظَّالِمِينَ",
-            en: "There is no deity except You, exalted are You. Indeed, I have been of the wrongdoers." },
-  "36:82":{ ar: "إِنَّمَا أَمْرُهُ إِذَا أَرَادَ شَيْئًا أَن يَقُولَ لَهُ كُن فَيَكُونُ",
-            en: "His command is only when He intends a thing that He says to it: Be, and it is." },
-  "39:53":{ ar: "قُلْ يَا عِبَادِيَ الَّذِينَ أَسْرَفُوا عَلَىٰ أَنفُسِهِمْ لَا تَقْنَطُوا مِن رَّحْمَةِ اللَّهِ ۚ إِنَّ اللَّهَ يَغْفِرُ الذُّنُوبَ جَمِيعًا ۚ إِنَّهُ هُوَ الْغَفُورُ الرَّحِيمُ",
-            en: "Say: O My servants who have transgressed against themselves, do not despair of the mercy of Allah. Indeed, Allah forgives all sins. Indeed, it is He who is the Forgiving, the Merciful." },
-  "40:60":{ ar: "وَقَالَ رَبُّكُمُ ادْعُونِي أَسْتَجِبْ لَكُمْ",
-            en: "And your Lord says: Call upon Me; I will respond to you." },
-  "50:16":{ ar: "وَلَقَدْ خَلَقْنَا الْإِنسَانَ وَنَعْلَمُ مَا تُوَسْوِسُ بِهِ نَفْسُهُ ۖ وَنَحْنُ أَقْرَبُ إِلَيْهِ مِنْ حَبْلِ الْوَرِيدِ",
-            en: "And We have already created man and know what his soul whispers to him, and We are closer to him than his jugular vein." },
-  "55:13":{ ar: "فَبِأَيِّ آلَاءِ رَبِّكُمَا تُكَذِّبَانِ",
-            en: "So which of the favors of your Lord would you deny?" },
-  "65:3": { ar: "وَيَرْزُقْهُ مِنْ حَيْثُ لَا يَحْتَسِبُ ۚ وَمَن يَتَوَكَّلْ عَلَى اللَّهِ فَهُوَ حَسْبُهُ",
-            en: "And will provide for him from where he does not expect. And whoever relies upon Allah — then He is sufficient for him." },
-  "94:5": { ar: "فَإِنَّ مَعَ الْعُسْرِ يُسْرًا",
-            en: "For indeed, with hardship comes ease." },
-  "94:6": { ar: "إِنَّ مَعَ الْعُسْرِ يُسْرًا",
-            en: "Indeed, with hardship comes ease." },
-  "103:1":{ ar: "وَالْعَصْرِ",
-            en: "By time," },
-  "103:2":{ ar: "إِنَّ الْإِنسَانَ لَفِي خُسْرٍ",
-            en: "Indeed, mankind is in loss," },
-  "103:3":{ ar: "إِلَّا الَّذِينَ آمَنُوا وَعَمِلُوا الصَّالِحَاتِ وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ",
-            en: "Except for those who have believed and done righteous deeds and advised each other to truth and advised each other to patience." },
-  "112:1":{ ar: "قُلْ هُوَ اللَّهُ أَحَدٌ",
-            en: "Say: He is Allah, who is One," },
-  "112:2":{ ar: "اللَّهُ الصَّمَدُ",
-            en: "Allah, the Eternal Refuge." },
-  "112:3":{ ar: "لَمْ يَلِدْ وَلَمْ يُولَدْ",
-            en: "He neither begets nor is born," },
-  "112:4":{ ar: "وَلَمْ يَكُن لَّهُ كُفُوًا أَحَدٌ",
-            en: "Nor is there to Him any equivalent." },
-  "113:1":{ ar: "قُلْ أَعُوذُ بِرَبِّ الْفَلَقِ",
-            en: "Say: I seek refuge in the Lord of the daybreak," },
-  "114:1":{ ar: "قُلْ أَعُوذُ بِرَبِّ النَّاسِ",
-            en: "Say: I seek refuge in the Lord of mankind," }
-};
-Object.assign(FALLBACK, FALLBACK_2);
-FALLBACK_2.length = 0;
 /* ================================================================
    Logic
    ================================================================ */
 
 /* ---------- Constants ---------- */
 const API_BASE = "https://api.quran.com/api/v4";
-const TRANS_ID = 20; // Saheeh International translation
 const LS_MEMORIZED = "ayah.memorized.v1";
 const LS_LAST = "ayah.lastVerse.v1";
-const LS_VERSECACHE = "ayah.verseCache.v1";
-const LS_PAGECACHE = "ayah.pageCache.v1"; // Memorization check works by Mushaf page, not single ayah
 const LS_CHECK_PAGE = "ayah.checkPage.v1";
 const LS_MEM_PAGE = "ayah.memPage.v1";
 const TOTAL_PAGES = 604; // standard Madani Mushaf pagination
 const AUDIO_BASE = "https://verses.quran.com/";
 const LS_RECITER = "ayah.reciter.v1";
-const LS_AUDIOCACHE = "ayah.audioCache.v2"; // v2: invalidates broken mirror URLs cached by older versions
+const LS_AUDIOCACHE = "ayah.audioCache.v3"; // v3: links carry the time they were saved
+const AUDIO_LINK_TTL = 7 * 24 * 60 * 60 * 1000; // Quran Foundation terms: keep for a week at most
 const QDC_BASE = "https://api.qurancdn.com/api/qdc"; // quran.com site API — per-word segment timings
-const LS_WORDTIMING = "ayah.wordTiming.v1";
 const LS_AUTO = "ayah.auto.v1";
 const LS_REPEAT = "ayah.repeat.v1";
 const LS_LOOP = "ayah.loop.v1"; // multi-ayah loop range { on, from, to }
 const LS_SPEED = "ayah.speed.v1";
 const LS_VERSION = "ayah.version.v1";
 const LS_NAV_AT = "ayah.lastNavAt.v1";
-const APP_VERSION = "v53"; // keep in sync with sw.js VERSION
+const APP_VERSION = "v55"; // keep in sync with sw.js VERSION
 const LS_DISPLAY = "ayah.display.v1";
-const LS_TAFSIRCACHE = "ayah.tafsirCache.v1";
 // Declared here, not in the sync section: `state` reads them at line ~224,
 // long before the sync section at the bottom would execute (TDZ crash otherwise).
 const LS_SYNC_META = "ayah.syncMeta.v1";
@@ -156,6 +83,10 @@ const LS_SESSION = "ayah.session.v1";
 const LS_LAST_USER = "ayah.lastUser.v1";
 // The old GitHub-token sync is gone; don't leave a personal access token sitting in storage.
 try { localStorage.removeItem("ayah.syncToken.v1"); } catch { /* ignore */ }
+// Older versions saved text, tafsir and audio details from Quran.com with no expiry.
+try {
+  ["verseCache.v1", "pageCache.v1", "tafsirCache.v1", "wordTiming.v1", "audioCache.v2"].forEach((k) => localStorage.removeItem("ayah." + k));
+} catch { /* ignore */ }
 const TAFSIR_ID = 169; // Ibn Kathir (Abridged) — English
 
 /* ---------- Recitations (Quran.com audio reciters) ---------- */
@@ -235,7 +166,7 @@ const state = {
   deferredPrompt: null,
   reciterId: Number(loadJSON(LS_RECITER, 7)),
   audioCache: loadJSON(LS_AUDIOCACHE, {}),
-  wordTimingCache: loadJSON(LS_WORDTIMING, {}),
+  wordTimingCache: {}, // this session only
   wordTiming: null, // { key, reciterId, segs, prop } — active word-highlight timing
   wordCountFor: 0, // word count of the currently rendered ayah (for fallback timing)
   loadedAudioId: null, // "reciter:verseKey" currently loaded in the <audio> element
@@ -252,7 +183,7 @@ const state = {
                        // even mid repeat-restart or while the next verse loads
   speed: Number(loadJSON(LS_SPEED, 1)),
   display: loadJSON(LS_DISPLAY, ["en"]),
-  tafsirCache: loadJSON(LS_TAFSIRCACHE, {}),
+  tafsirCache: {}, // this session only
   syncOn: loadJSON(LS_SYNC_ON, true),
   syncMeta: loadJSON(LS_SYNC_META, { savedAt: 0, deviceId: null }),
   session: (() => { const x = loadJSON(LS_SESSION, null); return x && typeof x.token === "string" && typeof x.username === "string" ? x : null; })(),
@@ -283,6 +214,8 @@ const dom = {
   readKey: $("#readKey"),
   readArabic: $("#readArabic"),
   readTranslation: $("#readTranslation"),
+  readNotes: $("#readNotes"),
+  readNotesText: $("#readNotesText"),
   readMeta: $("#readMeta"),
   btnMemorize: $("#btnMemorize"),
   memLabel: $("#memLabel"),
@@ -402,68 +335,74 @@ function htmlToText(html, cap) {
   return out;
 }
 /* ================================================================
-   Verse data loading (Quran.com API with layered offline fallback)
+   Quran text — built into the app, so reading never needs a connection
+   Arabic: Tanzil Project (tanzil.net), CC BY 3.0, used unchanged.
+   English: Saheeh International via QuranEnc.com, used unchanged with its
+   footnotes. See tools/build_quran_data.py.
    ================================================================ */
-const verseCache = loadJSON(LS_VERSECACHE, {});
-const pageCache = loadJSON(LS_PAGECACHE, {});
+let quranData = null;
+let quranLoading = null;
 
-async function fetchVerse(key) {
-  const url = `${API_BASE}/verses/by_key/${key}?translations=${TRANS_ID}&fields=text_imlaei&words=true&word_fields=text_imlaei`;
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!res.ok) throw new Error("API error " + res.status);
-  const json = await res.json();
-  const v = json.verse;
-  return {
-    ar: v.text_imlaei || v.text_uthmani || "",
-    en: (v.translations && v.translations[0] && v.translations[0].text) || "",
-    words: wordListFromApi(v.words),
-    meta: `${surahNameFor(key)} • ${v.verse_key}`
-  };
+async function fetchData(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("data " + res.status);
+  return res.json();
+}
+
+function loadQuran() {
+  if (quranData) return Promise.resolve(quranData);
+  if (!quranLoading) {
+    quranLoading = Promise.all([fetchData("./data/quran-ar.json"), fetchData("./data/quran-en.json")])
+      .then(([ar, en]) => (quranData = { ar: ar.ayahs, en: en.ayahs, notes: en.notes, enVersion: en.version, pages: ar.pages }))
+      .catch((err) => { quranLoading = null; throw err; });
+  }
+  return quranLoading;
+}
+
+// Pure: split an ayah into the words the recitation timings count. A pause or
+// sajdah mark stays with the word before it, and the few phrases that are
+// timed as a single word (the calling "ya", for one) stay together. The text
+// itself is never changed.
+const PAUSE_MARK = /^[\u0615-\u061a\u06d6-\u06ed]+$/;
+const JOINED_PAIRS = ["بَعْدَ مَا", "إِلْ يَاسِينَ", "وَأَن لَّوِ", "ابْنَ أُمَّ"];
+
+// Two ayahs the timings cut differently: "ya" stands alone and the last two
+// words are counted as one.
+const ODD_TIMING = new Set(["60:1", "71:2"]);
+const sameMarks = (t) => t.normalize("NFC"); // same vowels, whatever order they were typed in
+
+function splitWords(text, key) {
+  const odd = ODD_TIMING.has(key);
+  // (7:150 has "ibna umma" as two words; 20:94 counts it as one)
+  const pairs = JOINED_PAIRS.filter((p) => !(key === "7:150" && p.startsWith("ابْنَ"))).map(sameMarks);
+  const parts = [];
+  for (const t of String(text || "").split(/\s+/).filter(Boolean)) {
+    if (parts.length && PAUSE_MARK.test(t)) parts[parts.length - 1] += " " + t;
+    else parts.push(t);
+  }
+  const words = [];
+  for (let i = 0; i < parts.length; i++) {
+    let w = parts[i];
+    const bare = w.replace(/[^\u0621-\u064a]/g, "");
+    if (!odd && (bare === "يا" || bare === "ويا" || bare === "ها") && i + 1 < parts.length) w += " " + parts[++i];
+    while (i + 1 < parts.length && pairs.includes(sameMarks(`${w.split(" ").pop()} ${parts[i + 1]}`))) w += " " + parts[++i];
+    if (odd && i === parts.length - 2) w += " " + parts[++i];
+    words.push({ position: words.length + 1, text: w });
+  }
+  return words;
 }
 
 async function loadVerse(key) {
-  // 1) memory / localStorage cache — only trusted when it already carries words
-  //    (entries saved by pre-v31 versions lack them; refetch to upgrade)
-  if (verseCache[key] && verseCache[key].words) return verseCache[key];
-  // 2) network (Quran.com)
-  try {
-    const data = await fetchVerse(key);
-    verseCache[key] = verseCache[key] ? Object.assign({}, verseCache[key], data) : data;
-    saveJSON(LS_VERSECACHE, verseCache); // keep at most ~400 entries
-    const keys = Object.keys(verseCache);
-    if (keys.length > 400) {
-      delete verseCache[keys[0]];
-      saveJSON(LS_VERSECACHE, verseCache);
-    }
-    return data;
-  } catch (err) {
-    // 3) stale-but-usable cached entry beats an error
-    if (verseCache[key]) return verseCache[key];
-    // 4) curated offline fallback
-    const fb = FALLBACK[key];
-    if (fb) return { ar: fb.ar, en: fb.en, meta: `${surahNameFor(key)} • ${key}` };
-    throw err;
-  }
+  const q = await loadQuran();
+  const ar = q.ar[key];
+  if (!ar) throw new Error("unknown ayah " + key);
+  return { ar, en: q.en[key] || "", notes: q.notes[key] || "", enVersion: q.enVersion, words: splitWords(ar, key), meta: `${surahNameFor(key)} • ${key}` };
 }
 
 /* ================================================================
    Word-by-word highlight timing (quran.com qdc segment data)
    ================================================================ */
 const surahTimingMemo = new Map(); // session cache: `${reciterId}:${surah}` -> verse_timings[]
-
-// Pure: keep only the renderable words from the v4 verse.words list.
-// The ayah-number medallion arrives as char_type_name "end" — excluded here
-// (the app renders its own .ayah-badge instead).
-function wordListFromApi(words) {
-  if (!Array.isArray(words)) return [];
-  return words
-    .filter((w) => w && w.char_type_name === "word" && typeof w.position === "number")
-    .map((w) => ({
-      position: w.position,
-      text: (typeof w.text_imlaei === "string" && w.text_imlaei) || (typeof w.text === "string" ? w.text : "")
-    }))
-    .filter((w) => w.text);
-}
 
 // Pure: qdc segments are [[wordPos, fromMs, toMs], ...] measured against the
 // WHOLE-surah audio file. The app plays per-ayah mp3s cut from the same
@@ -551,7 +490,6 @@ async function loadWordTiming(key) {
   state.wordTiming = { key, reciterId, segs, prop: false };
   state.wordTimingCache[`${reciterId}:${key}`] = { segs };
   trimCache(state.wordTimingCache, 120);
-  saveJSON(LS_WORDTIMING, state.wordTimingCache);
   return state.wordTiming;
 }
 
@@ -584,7 +522,6 @@ async function loadTafsir(key) {
     const txt = htmlToText(json.tafsir && json.tafsir.text, 7000);
     if (!txt) throw new Error("empty tafsir");
     state.tafsirCache[key] = txt;
-    saveJSON(LS_TAFSIRCACHE, state.tafsirCache);
     trimCache(state.tafsirCache, 60);
     return txt;
   } catch {
@@ -610,6 +547,8 @@ async function renderRead() {
   dom.readCard.classList.add("is-loading");
   dom.readArabic.textContent = "…";
   dom.readTranslation.textContent = "Opening the ayah…";
+  dom.readNotes.hidden = true;
+  dom.readNotes.open = false;
   dom.readMeta.textContent = "";
   dom.readSurah.textContent = surahNameFor(key);
   dom.readKey.textContent = key;
@@ -672,10 +611,12 @@ async function renderRead() {
       dom.readArabic.textContent = "—";
     }
     if (wantTrans) {
-      dom.readTranslation.textContent = htmlToText(data.en).trim();
+      dom.readTranslation.textContent = data.en;
+      dom.readNotesText.textContent = data.notes;
+      dom.readNotes.hidden = !data.notes;
       dom.readMeta.textContent = data.en
-        ? `Translation: Saheeh International`
-        : ((data.ar || data.en) ? "" : "Offline: showing the saved verse.");
+        ? `Translation: Saheeh International · QuranEnc.com v${data.enVersion}`
+        : "";
     } else if (!wantAr && !wantTafsir) {
       dom.readMeta.textContent = "Choose Arabic, English or Tafsir above to see the ayah.";
     } else {
@@ -693,7 +634,7 @@ async function renderRead() {
         head.className = "tf-head";
         head.textContent = "Tafsir · Ibn Kathir";
         const body = document.createElement("p");
-        body.textContent = txt || "Tafsir unavailable offline.";
+        body.textContent = txt || "Tafsir needs a connection.";
         dom.readTafsir.appendChild(head);
         dom.readTafsir.appendChild(body);
       });
@@ -701,7 +642,7 @@ async function renderRead() {
   } catch (err) {
     if (token !== readToken) return;
     dom.readArabic.textContent = "—";
-    if (wantTrans) dom.readTranslation.textContent = "This ayah isn't saved on your device yet. Open it once while online and it will be here next time.";
+    if (wantTrans) dom.readTranslation.textContent = "This ayah didn't open. Close the app and open it again.";
   } finally {
     if (token === readToken) dom.readCard.classList.remove("is-loading");
   }
@@ -757,7 +698,8 @@ function populateReciterSelect() {
 /* ---------- Recitation audio (like Quran.com) ---------- */
 async function loadAudioUrl(key, reciterId) {
   const ck = `${reciterId}:${key}`;
-  if (state.audioCache[ck]) return state.audioCache[ck];
+  const saved = state.audioCache[ck];
+  if (saved && saved.url && Date.now() - saved.at < AUDIO_LINK_TTL) return saved.url;
   const url = `${API_BASE}/verses/by_key/${key}?audio=${reciterId}`;
   const res = await fetch(url, { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error("audio api " + res.status);
@@ -772,7 +714,7 @@ async function loadAudioUrl(key, reciterId) {
   if (relStr.startsWith("//")) full = "https:" + relStr;
   else if (/^https?:\/\//i.test(relStr)) full = relStr;
   else full = AUDIO_BASE + relStr;
-  state.audioCache[ck] = full;
+  state.audioCache[ck] = { url: full, at: Date.now() };
   saveJSON(LS_AUDIOCACHE, state.audioCache);
   trimCache(state.audioCache, 400);
   return full;
@@ -1027,7 +969,7 @@ async function renderMemPage(pageNumber) {
   } catch (err) {
     if (token !== memPageToken) return;
     dom.memPageArabic.textContent = "—";
-    dom.memPageStatus.textContent = "This page isn't saved on your device yet. Open it once while online and it will be here next time.";
+    dom.memPageStatus.textContent = "This page didn't open. Close the app and open it again.";
   }
 }
 
@@ -1053,6 +995,8 @@ function toggleMemFromPage(key) {
 
 function renderMemList(keys) {
   dom.memList.innerHTML = "";
+  // the list can draw before the text has loaded: fill in the Arabic once it has
+  if (keys.length && !quranData) loadQuran().then(() => renderMemorized()).catch(() => {});
 
   if (!keys.length) {
     const li = document.createElement("li");
@@ -1066,11 +1010,11 @@ function renderMemList(keys) {
     const li = document.createElement("li");
     const { chapter, ayah } = parseKey(key);
     const s = surahById(chapter);
-    const cached = verseCache[key];
+    const text = quranData && quranData.ar[key];
     li.className = "mem-item";
     li.innerHTML = `
       <span class="mem-key">${s.id}:${ayah}</span>
-      <span class="mem-meaning">${cached ? escaped(cached.ar) : s.name}</span>
+      <span class="mem-meaning">${text ? escaped(text) : s.name}</span>
       <button class="mem-unmem" title="Remove from memorized" aria-label="Remove ${key}">✕</button>
     `;
     const chip = li.querySelector(".mem-meaning");
@@ -1380,7 +1324,7 @@ async function onBackOnline() {
 }
 
 function onWentOffline() {
-  toast("You're offline, and that's fine. Ayahs you've opened stay with you.");
+  toast("You're offline, and that's fine. Reading and memorizing still work.");
 }
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
@@ -1916,16 +1860,16 @@ function syncCycle() {
    Memorization check — recite out loud, compare against the verse.
    Runs a Quran-tuned Whisper model (tarteel-ai/whisper-base-ar-quran,
    quantized to ONNX) entirely in the browser via transformers.js — no
-   audio ever leaves the device. ~130MB total (model + WASM runtime),
-   fetched once and then
-   cached by the service worker like everything else offline.
+   audio ever leaves the device. ~130MB total (model + WASM runtime):
+   part of the iPhone app; on the website, fetched once from our own site and
+   cached by the service worker.
    ================================================================ */
 const ASR_MODEL_ID = "tarteel-whisper-quran";
-// jsdelivr's "+esm" endpoint (not the plain dist file) — the raw browser
-// bundle leaves onnxruntime-web's own sub-imports (webgpu backend, common)
-// as unresolved bare specifiers, which only "+esm" resolves without a
-// bundler or an import map.
-const ASR_CDN = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.2.0/+esm";
+// transformers.js and its WebAssembly engine ship with the app (built by
+// tools/build_asr_vendor.sh), so no code is ever downloaded from anywhere else.
+const ASR_LIB_DIR = "./vendor/asr-4.2.0/";
+// In the iPhone app all of it is already on the phone; the website downloads it once.
+const ASR_BUNDLED = typeof location !== "undefined" && location.protocol === "capacitor:";
 
 // Pure: strip tashkeel/diacritics, tatweel, and fold letter variants that
 // Whisper's output and Quran.com's script don't always agree on (hamza
@@ -2089,7 +2033,13 @@ let asrPipelinePromise = null;
 async function getAsrPipeline(onProgress) {
   if (!asrPipelinePromise) {
     asrPipelinePromise = (async () => {
-      const { pipeline, env } = await import(ASR_CDN);
+      const { pipeline, env } = await import(ASR_LIB_DIR + "transformers.js");
+      // The library defaults its engine files to a public CDN; use our copies.
+      // It has already picked the right build for this browser, so keep the names.
+      const wasm = env.backends.onnx.wasm;
+      const local = (url) => new URL(ASR_LIB_DIR + url.split("/").pop(), location.href).href;
+      wasm.wasmPaths = { mjs: local(wasm.wasmPaths.mjs), wasm: local(wasm.wasmPaths.wasm) };
+      env.useWasmCache = false; // same files either way, and the app's own URL scheme can't be cached by it
       env.allowRemoteModels = false; // only ever fetch our own hosted model — never HF Hub
       env.allowLocalModels = true; // browser default is false; "local" here just means "our own URL"
       env.localModelPath = "./models/";
@@ -2358,7 +2308,7 @@ async function startCheckRecording() {
   // once the user taps Stop.
   getAsrPipeline((p) => {
     if (p.status === "progress" && p.file) {
-      dom.checkStatus.textContent = `Getting the checker ready (one time, ~130MB): ${p.file} ${Math.round(p.progress || 0)}%`;
+      dom.checkStatus.textContent = `Getting the checker ready (one time${ASR_BUNDLED ? "" : ", ~130MB"}): ${p.file} ${Math.round(p.progress || 0)}%`;
     }
   }).catch(() => {});
 }
@@ -2384,23 +2334,20 @@ function stopCheckCapture() {
 
 let checkPageToken = 0;
 
-// Fetch every ayah on a Mushaf page in one call (same word shape loadVerse
-// already uses) and cache it — memorization is naturally page-by-page, not
-// ayah-by-ayah, so the Check tab works on a whole page at once.
+// Every ayah on a Mushaf page (same word shape loadVerse uses) —
+// memorization is naturally page-by-page, not ayah-by-ayah.
 async function loadPage(pageNumber) {
-  const key = String(pageNumber);
-  if (pageCache[key]) return pageCache[key];
-  const url = `${API_BASE}/verses/by_page/${pageNumber}?words=true&word_fields=text_imlaei&fields=text_imlaei`;
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!res.ok) throw new Error("page api " + res.status);
-  const json = await res.json();
-  const verses = (json.verses || []).map((v) => ({ key: v.verse_key, words: wordListFromApi(v.words) }));
-  const data = { pageNumber, verses };
-  pageCache[key] = data;
-  saveJSON(LS_PAGECACHE, pageCache);
-  const keys = Object.keys(pageCache);
-  if (keys.length > 20) { delete pageCache[keys[0]]; saveJSON(LS_PAGECACHE, pageCache); } // pages are heavier than single verses — keep fewer
-  return data;
+  const q = await loadQuran();
+  const start = q.pages[pageNumber - 1];
+  if (!start) throw new Error("no page " + pageNumber);
+  const next = q.pages[pageNumber];
+  const end = next ? indexFromKey(next) : TOTAL_VERSES;
+  const verses = [];
+  for (let i = indexFromKey(start); i < end; i++) {
+    const key = keyFromIndex(i).key;
+    verses.push({ key, words: splitWords(q.ar[key], key) });
+  }
+  return { pageNumber, verses };
 }
 
 // Renders a Mushaf page's ayahs as one continuous block of text (like a
@@ -2481,7 +2428,7 @@ async function renderCheckPage(pageNumber) {
   } catch (err) {
     if (token !== checkPageToken) return;
     dom.checkArabic.textContent = "—";
-    dom.checkStatus.textContent = "This page isn't saved on your device yet. Open it once while online and it will be here next time.";
+    dom.checkStatus.textContent = "This page didn't open. Close the app and open it again.";
   }
 }
 
@@ -2959,7 +2906,9 @@ async function runMemorizationCheck() {
     renderCheckReport(buildCheckReport(a, sess.refDisp, sess.ayahOf));
     dom.checkStatus.textContent = "";
   } catch (err) {
-    if (!sess.cancelled) dom.checkStatus.textContent = "The checker couldn't start. It needs a connection the first time, to download.";
+    if (!sess.cancelled) dom.checkStatus.textContent = ASR_BUNDLED
+      ? "The checker couldn't start. Close the app and open it again, then try once more."
+      : "The checker couldn't start. It needs a connection the first time, to download.";
   } finally {
     if (!sess.cancelled) {
       dom.checkRecordBtn.disabled = false;

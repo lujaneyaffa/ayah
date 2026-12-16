@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>12 Years — Quran memorization</title>
-  <meta name="description" content="A calm widget that shows one ayah at a time, with translation from Quran.com. Move through the Qur'an verse by verse and keep track of what you've memorized." />
+  <meta name="description" content="Memorize the Quran one ayah at a time, with the Arabic and Saheeh International English built in. Move through the Qur'an verse by verse and keep track of what you've memorized." />
   <meta name="theme-color" content="#f6f0e3" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#1c1a15" media="(prefers-color-scheme: dark)" />
   <meta name="color-scheme" content="light dark" />
@@ -81,6 +81,7 @@
           </div>
           <div class="verse-arabic" id="readArabic" lang="ar" dir="rtl">…</div>
           <div class="verse-translation" id="readTranslation"></div>
+          <details class="verse-notes" id="readNotes" hidden><summary>Footnotes</summary><p id="readNotesText"></p></details>
           <div class="verse-tafsir" id="readTafsir" hidden></div>
           <div class="verse-meta" id="readMeta"></div>
           <div class="read-actions">
@@ -188,7 +189,7 @@
         <div class="widget-card" id="checkCard">
           <div class="mem-head">
             <h2>Memorization check</h2>
-            <p class="mem-sub">Recite aloud, softly or clearly, and the page follows along. It all happens on your device. The first time, it downloads a one-time ~130MB helper.</p>
+            <p class="mem-sub">Recite aloud, softly or clearly, and the page follows along. It all happens on your device. The first time takes a moment while it gets ready.</p>
           </div>
           <div class="check-page-nav">
             <button class="btn" id="checkPagePrev" aria-label="Previous page">
@@ -252,7 +253,7 @@
         </div>
         <p class="sync-warn" id="acctMsg" role="status"></p>
       </div>
-      <span>Data: Quran.com · Saved on this device automatically · <a href="./privacy.html">Privacy</a></span>
+      <span>Arabic: <a href="https://tanzil.net" target="_blank" rel="noopener">Tanzil.net</a> · English: Saheeh International (Noor International Center), <a href="https://quranenc.com/en/browse/english_saheeh" target="_blank" rel="noopener">QuranEnc.com</a> v1.1.2 · Audio and tafsir: Quran.com (Quran Foundation)<br />Saved on this device automatically · <a href="./privacy.html">Privacy</a> · <a href="./terms.html">Terms</a></span>
             <span class="ver" id="appVersion"></span>
       <pre id="diagLog" class="diag-log" hidden></pre>
     </footer>
