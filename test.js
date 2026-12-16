@@ -135,6 +135,10 @@ console.log("\n--- Integration: verse loading pipeline ---");
   check("Reading asks Quran.com for nothing", asked.every((u) => u.startsWith("./data/")));
   const p1 = await loadPage(1);
   const p604 = await loadPage(604);
+  const pageOfKey = vm.runInContext("pageOfKey", sandbox);
+  check("pageOfKey: first, last and a page boundary",
+    pageOfKey(AR.pages, "1:1") === 1 && pageOfKey(AR.pages, "114:6") === 604 &&
+    AR.pages.every((k, i) => pageOfKey(AR.pages, k) === i + 1));
   check("Page 1 is Al-Fatihah", p1.verses.length === 7 && p1.verses[0].key === "1:1");
   check("Page 604 ends the Quran", p604.verses[p604.verses.length - 1].key === "114:6");
   check("A pause mark stays with its word", splitWords(AR.ayahs["2:255"], "2:255").every((w) => /[\u0621-\u064a]/.test(w.text)));

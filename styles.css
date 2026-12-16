@@ -795,3 +795,62 @@ main { display: block; }
   .audio-bar .miniselect-narrow { flex: 1 1 calc(50% - 6px); max-width: none !important; }
   .audio-bar #reciterSelect { order: 6; flex: 1 1 100%; }
 }
+
+/* Keeps scrolling text from showing behind the clock, the Dynamic Island and
+   the home indicator */
+body::before, body::after {
+  content: "";
+  position: fixed;
+  left: 0; right: 0;
+  background: var(--bg);
+  z-index: 40;
+}
+body::before { top: 0; height: env(safe-area-inset-top); }
+body::after { bottom: 0; height: env(safe-area-inset-bottom); }
+
+/* Play, Memorize and the arrows stay within reach under a long ayah or tafsir */
+.read-dock {
+  position: sticky;
+  bottom: env(safe-area-inset-bottom);
+  z-index: 6;
+  background: var(--card);
+  margin: 12px 0 0;
+  padding: 10px 0 6px;
+  border-top: 1px solid var(--line);
+}
+.read-dock .audio-track { display: block; width: 100%; min-width: 0; margin-bottom: 10px; }
+.read-dock .read-actions { grid-template-columns: auto auto 1fr auto; align-items: center; margin-top: 0; }
+.read-dock .audio-play { position: relative; width: 56px; height: 56px; }
+.audio-play.is-loading::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+.toast { bottom: calc(112px + env(safe-area-inset-bottom)); }
+.icon-btn[hidden] { display: none; }
+
+.audio-bar .audio-toggle {
+  width: auto;
+  height: 54px;
+  flex: 1 1 130px;
+  border-radius: 12px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+}
+.audio-toggle span { font: 600 15px/1.2 inherit; font-size: 15px; font-weight: 600; }
+.mini-field { display: flex; flex: 1 1 130px; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.audio-bar .mini-field .miniselect { flex: 1; max-width: none !important; }
+.audio-bar #reciterSelect { flex: 1 1 100%; max-width: none; }
+
+.reminder { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; font-size: 15px; font-weight: 600; }
+.reminder[hidden] { display: none; }
+.reminder label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.reminder input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent); }
+.reminder .miniselect { flex: 0 0 auto; }

@@ -57,6 +57,8 @@ SURAHS.push(...SURAH_RAW_2.map(([id, name, arabic, ayahCount, meccan]) => ({ id,
 
 /* ---------- Constants ---------- */
 const API_BASE = "https://api.quran.com/api/v4";
+// True inside the iPhone app, false on the website.
+const IS_APP = typeof location !== "undefined" && location.protocol === "capacitor:";
 const LS_MEMORIZED = "ayah.memorized.v1";
 const LS_LAST = "ayah.lastVerse.v1";
 const LS_CHECK_PAGE = "ayah.checkPage.v1";
@@ -182,7 +184,7 @@ const state = {
                        // of truth for Play/Pause, so a Pause click always wins
                        // even mid repeat-restart or while the next verse loads
   speed: Number(loadJSON(LS_SPEED, 1)),
-  display: loadJSON(LS_DISPLAY, ["en"]),
+  display: loadJSON(LS_DISPLAY, ["en", "ar"]),
   tafsirCache: {}, // this session only
   syncOn: loadJSON(LS_SYNC_ON, true),
   syncMeta: loadJSON(LS_SYNC_META, { savedAt: 0, deviceId: null }),
@@ -720,6 +722,11 @@ async function loadAudioUrl(key, reciterId) {
   return full;
 }
 
+function setBuffering(on) {
+  if (!dom.btnPlay) return;
+  dom.btnPlay.classList.toggle("is-loading", !!on);
+}
+
 let audioToken = 0;
 async function refreshAudio(key) {
   const btn = dom.btnPlay;
@@ -740,6 +747,7 @@ async function refreshAudio(key) {
     // swallowing a tap in the car.
     btn.disabled = true;
     dom.audioFill.style.width = "0%";
+    setBuffering(state.wantPlaying);
   }
   try {
     const url = await loadAudioUrl(key, state.reciterId);
@@ -763,6 +771,7 @@ async function refreshAudio(key) {
         dom.pauseIcon.style.display = "";
       }).catch(() => {
         state.wantPlaying = false;
+        setBuffering(false);
         dom.playIcon.style.display = "";
         dom.pauseIcon.style.display = "none";
       });
@@ -770,6 +779,7 @@ async function refreshAudio(key) {
   } catch {
     btn.dataset.url = "";
     btn.title = "Audio unavailable offline";
+    setBuffering(false);
   }
 }
 
@@ -787,6 +797,7 @@ function togglePlay() {
     state.wantPlaying = false;
     state.repeatCount = 0;
     el.pause();
+    setBuffering(false);
     dom.playIcon.style.display = "";
     dom.pauseIcon.style.display = "none";
   } else {
@@ -795,11 +806,13 @@ function togglePlay() {
     if (el.src !== url) el.src = url;
     el.playbackRate = state.speed;
     state.repeatCount = 0;
+    setBuffering(true);
     el.play().then(() => {
       dom.playIcon.style.display = "none";
       dom.pauseIcon.style.display = "";
     }).catch(() => {
       state.wantPlaying = false;
+      setBuffering(false);
       toast("The recitation couldn't start. Check your connection and try again.");
     });
   }
@@ -948,6 +961,36 @@ function applyMemView() {
   if (showPages) renderMemPage(state.memPage);
 }
 
+// Pure: the Mushaf page an ayah is on, from the first ayah of every page.
+function pageOfKey(pageStarts, key) {
+  const at = indexFromKey(key);
+  let page = 1;
+  for (let i = 0; i < pageStarts.length && indexFromKey(pageStarts[i]) <= at; i++) page = i + 1;
+  return page;
+}
+
+// After you move on the Read tab, the page views follow you there once. Pages
+// you turn yourself afterwards stay where you left them.
+const followedKey = { mem: null, check: null };
+async function followReading(which) {
+  const q = await loadQuran();
+  const key = state.currentKey;
+  if (followedKey[which] === key || (which === "check" && checkRec.active)) return;
+  followedKey[which] = key;
+  const page = pageOfKey(q.pages, key);
+  if (page === (which === "mem" ? state.memPage : state.checkPage)) return; // already there
+  if (which === "mem") {
+    state.memPage = page;
+    saveJSON(LS_MEM_PAGE, page);
+    if (state.memView === "pages") renderMemPage(page);
+  } else {
+    state.checkPage = page;
+    saveJSON(LS_CHECK_PAGE, page);
+    if (dom.checkPageInput) dom.checkPageInput.value = String(page);
+    renderCheckPage(page);
+  }
+}
+
 let memPageToken = 0;
 async function renderMemPage(pageNumber) {
   if (!dom.memPageArabic) return;
@@ -1060,7 +1103,11 @@ function setView(name) {
   dom.views.forEach((v) => v.classList.toggle("is-active", v.dataset.view === name));
 
   if (name === "read") renderRead();
-  if (name === "memorized") renderMemorized();
+  if (name === "memorized") {
+    renderMemorized();
+    followReading("mem").catch(() => {});
+  }
+  if (name === "check") followReading("check").catch(() => {});
 }
 
 function wireEvents() {
@@ -1155,6 +1202,8 @@ function wireEvents() {
 
   // Audio — playback continues / repeat / auto-advance
   dom.btnPlay.addEventListener("click", togglePlay);
+  dom.audioEl.addEventListener("waiting", () => setBuffering(state.wantPlaying));
+  ["playing", "pause", "error", "ended"].forEach((ev) => dom.audioEl.addEventListener(ev, () => setBuffering(false)));
   dom.reciterSelect.addEventListener("change", () => {
     state.reciterId = Number(dom.reciterSelect.value);
     saveJSON(LS_RECITER, state.reciterId);
@@ -1869,7 +1918,7 @@ const ASR_MODEL_ID = "tarteel-whisper-quran";
 // tools/build_asr_vendor.sh), so no code is ever downloaded from anywhere else.
 const ASR_LIB_DIR = "./vendor/asr-4.2.0/";
 // In the iPhone app all of it is already on the phone; the website downloads it once.
-const ASR_BUNDLED = typeof location !== "undefined" && location.protocol === "capacitor:";
+const ASR_BUNDLED = IS_APP;
 
 // Pure: strip tashkeel/diacritics, tatweel, and fold letter variants that
 // Whisper's output and Quran.com's script don't always agree on (hamza
@@ -2308,7 +2357,7 @@ async function startCheckRecording() {
   // once the user taps Stop.
   getAsrPipeline((p) => {
     if (p.status === "progress" && p.file) {
-      dom.checkStatus.textContent = `Getting the checker ready (one time${ASR_BUNDLED ? "" : ", ~130MB"}): ${p.file} ${Math.round(p.progress || 0)}%`;
+      dom.checkStatus.textContent = ASR_BUNDLED ? "Getting ready… (first time only)" : "Getting ready… (first time only, about 130MB)";
     }
   }).catch(() => {});
 }
@@ -2985,8 +3034,64 @@ function isDailySeed(key) {
   return false;
 }
 
+/* ---------- Daily reminder (iPhone app only) ---------- */
+const LS_REMIND = "ayah.reminder.v1";
+const REMINDER_ID = 1;
+
+// Returns false when the person hasn't allowed notifications.
+async function scheduleReminder(plugin, on, time) {
+  await plugin.cancel({ notifications: [{ id: REMINDER_ID }] });
+  if (!on) return true;
+  let perm = await plugin.checkPermissions();
+  if (perm.display !== "granted") perm = await plugin.requestPermissions();
+  if (perm.display !== "granted") return false;
+  const [hour, minute] = String(time).split(":").map(Number);
+  await plugin.schedule({
+    notifications: [{
+      id: REMINDER_ID,
+      title: "12 Years",
+      body: "A quiet moment for one ayah, whenever you're ready.",
+      schedule: { on: { hour, minute } } // every day at this time
+    }]
+  });
+  return true;
+}
+
+function wireReminder() {
+  const plugin = typeof window !== "undefined" && window.Capacitor && window.Capacitor.Plugins
+    ? window.Capacitor.Plugins.LocalNotifications
+    : null;
+  const row = document.querySelector("#reminderRow");
+  if (!plugin || !row) return;
+  const box = document.querySelector("#remindOn");
+  const time = document.querySelector("#remindTime");
+  const saved = loadJSON(LS_REMIND, { on: false, time: "20:00" });
+  box.checked = !!saved.on;
+  time.value = saved.time;
+  row.hidden = false;
+  const apply = async (announce) => {
+    const want = box.checked;
+    try {
+      if (!(await scheduleReminder(plugin, want, time.value || "20:00"))) {
+        box.checked = false;
+        toast("Notifications are off for 12 Years. You can allow them in Settings.");
+      } else if (announce) {
+        toast(want ? "Daily reminder set" : "Reminder off");
+      }
+    } catch {
+      box.checked = false;
+      toast("The reminder couldn't be set. Please try again.");
+    }
+    saveJSON(LS_REMIND, { on: box.checked, time: time.value || "20:00" });
+  };
+  box.addEventListener("change", () => apply(true));
+  time.addEventListener("change", () => apply(box.checked));
+}
+
 function init() {
   if (dom.appVersion) dom.appVersion.textContent = APP_VERSION;
+  // The App Store updates the iPhone app, so there is nothing to check for here.
+  if (IS_APP) dom.refreshBtn.hidden = true;
   // Restore last-viewed verse, or show today's daily verse on first run
   const last = loadJSON(LS_LAST, null);
   const daily = dailyVerseKey();
@@ -3023,8 +3128,11 @@ function init() {
   renderMemorized();
   wireEvents();
   wireSync();
-  registerSW();
-  checkForUpdates(false); // quiet: keep the SW on the latest build
+  if (!IS_APP) {
+    registerSW();
+    checkForUpdates(false); // quiet: keep the SW on the latest build
+  }
+  wireReminder();
 
   // Sync flow. pushSync ALWAYS reads the cloud first (see its baseline guard),
   // so this is safe regardless of order:

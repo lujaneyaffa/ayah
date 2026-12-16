@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>12 Years — Privacy Policy</title>
   <style>
     body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 680px; margin: 0 auto; padding: 24px 18px 60px; color: #2d2a24; background: #f6f0e3; }
@@ -10,16 +10,20 @@
     h2 { font-size: 18px; margin-top: 28px; }
     .meta { color: #6b746e; font-size: 14px; }
     @media (prefers-color-scheme: dark) { body { background: #1c1a15; color: #efe8d8; } .meta { color: #93a29a; } a { color: #a5c48f; } }
+    body { padding-top: 0; }
+    .back { position: sticky; top: 0; padding: calc(env(safe-area-inset-top) + 8px) 0 8px; background: inherit; }
+    .back a { display: inline-block; padding: 8px 16px; border: 1px solid currentColor; border-radius: 999px; color: inherit; text-decoration: none; font-weight: 600; }
   </style>
 </head>
 <body>
+  <nav class="back"><a href="./index.html">&#8592; Back to 12 Years</a></nav>
   <h1>12 Years — Privacy Policy</h1>
   <p class="meta">Last updated: December 15, 2026</p>
 
   <p>12 Years is a Quran reading, listening and memorization app by Lujane Yaffa. It has no ads, no analytics and no tracking, and it contains no third-party advertising or analytics code. This page explains exactly what the app stores and where it goes.</p>
 
   <h2>What stays on your device</h2>
-  <p>The ayahs you mark as memorized, your reading place, and your settings (reciter, speed, display options) are saved in the app's storage on your device. If you never make an account, that is where they stay.</p>
+  <p>The ayahs you mark as memorized, your reading place, and your settings (reciter, speed, display options) are saved in the app's storage on your device. If you never make an account, that is where they stay. If you turn on the daily reminder, your iPhone schedules it itself; nothing about it is sent anywhere.</p>
 
   <h2>Microphone (memorization check)</h2>
   <p>The memorization check listens to you recite so it can compare what you say with the page. The speech recognition model runs <b>entirely on your device</b>. Your voice is never recorded to a file, uploaded, or shared with anyone, and the app only listens while you have tapped Start Reciting.</p>

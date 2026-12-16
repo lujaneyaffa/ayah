@@ -38,7 +38,7 @@ const { state, toggleDisplay, refreshDisplayCheckboxes } = vm.runInContext("({st
 let pass = true;
 const check = (label, cond) => { console.log((cond ? "PASS" : "FAIL") + " - " + label); if (!cond) pass = false; };
 
-check("default display is ['en']", Array.isArray(state.display) && JSON.stringify(state.display) === '["en"]');
+check("a new reader sees English and Arabic", JSON.stringify(state.display) === '["en","ar"]');
 
 // toggle on "ar" -> ["en","ar"]
 state.display = ["en"];
