@@ -184,6 +184,7 @@ console.log("\n--- Integration: verse loading pipeline ---");
   check("a device with a real local spot pushes ITS position (2:55)", payloadLocal.lastVerse === "2:55");
 
   // --- Accounts sync: talks to the accounts server through a fake one here ---
+  sandbox.document.createElement = () => makeEl(); // full stand-in elements from here on
   const realFetch = sandbox.fetch;
   const cloud = { version: 0, data: null, puts: [], raceOnce: false };
   sandbox.fetch = async (url, opts = {}) => {
@@ -201,7 +202,7 @@ console.log("\n--- Integration: verse loading pipeline ---");
     return reply(200, { version: cloud.version, data: cloud.data });
   };
   // (the fake DOM here can't draw the memorized list, which merging a new star triggers)
-  vm.runInContext("var __realRenderMemorized = renderMemorized; renderMemorized = function () {};", sandbox);
+  vm.runInContext("var __realRenderChecklist = renderChecklist; renderChecklist = function () {};", sandbox);
   vm.runInContext('state.session = { token: "tok123", username: "t" }; state.syncOn = true; state.memorized = new Set(["1:1"]);', sandbox);
   const firstPush = await vm.runInContext("pushSync()", sandbox);
   check("first push into an empty account lands as version 1 and carries local stars",
@@ -212,6 +213,34 @@ console.log("\n--- Integration: verse loading pipeline ---");
     racedPush === true && cloud.data.memorized.includes("1:1") && cloud.data.memorized.includes("3:3"));
   check("the retry is based on the version the other device wrote",
     cloud.puts[cloud.puts.length - 1].baseVersion === cloud.version - 1);
+
+  // --- Checklist: ticks across devices (v57) ---
+  const run = (js) => vm.runInContext(js, sandbox);
+  run('setMark("tafsir", "2:5", true); setMark("memorized", "3:3", false);');
+  check("a change is unsaved until the account has it", run("state.unsaved") === true);
+  await run("pushSync()");
+  check("a tick reaches the account, and then counts as saved",
+    run('unpackMarks(' + JSON.stringify(cloud.data.marks) + ').tafsir["2:5"] > 0') && run("state.unsaved") === false);
+  check("an ayah taken off leaves the account's memorized list", !cloud.data.memorized.includes("3:3") && cloud.data.memorized.includes("1:1"));
+  cloud.version++; cloud.data = { memorized: ["1:1", "3:3"], savedAt: 5 }; // the first App Store version still has it
+  await run("pullSync(false)");
+  check("an older app can't bring back an ayah you took off", run('state.memorized.has("3:3")') === false);
+  check("an older app that drops the ticks can't erase them here", run('isDone("tafsir", "2:5")') === true);
+  await run("pushSync()");
+  const theirs = run('(() => { const m = unpackMarks(' + JSON.stringify(cloud.data.marks) + '); m.memorized["3:3"] = Math.abs(m.memorized["3:3"]) + 50; m.tafsir["2:5"] = -(m.tafsir["2:5"] + 50); return packMarks(m); })()');
+  cloud.version++; cloud.data = { ...cloud.data, marks: theirs };
+  await run("pullSync(false)");
+  check("the latest tap wins, whichever device made it", run('isDone("memorized", "3:3") && !isDone("tafsir", "2:5")'));
+  run('setMark("tafsir", "2:5", true)');
+  check("a tap here always beats what this device last saw, even if its clock is behind", run('isDone("tafsir", "2:5") && mergeMarks(state.marks, unpackMarks(' + JSON.stringify(theirs) + ')).tafsir["2:5"] > 0'));
+  const okFetch = sandbox.fetch;
+  sandbox.fetch = () => Promise.reject(new Error("offline"));
+  await run("pushSync()");
+  check("a save that fails stays marked as unsaved", run("state.unsaved") === true && sandbox.localStorage.__store["ayah.unsaved.v1"] === "true");
+  sandbox.fetch = okFetch;
+  run("syncCycle()");
+  await new Promise((r) => setTimeout(r, 50));
+  check("and the next check saves it without being asked", run("state.unsaved") === false && run('unpackMarks(' + JSON.stringify(cloud.data.marks) + ').tafsir["2:5"] > 0'));
   vm.runInContext('state.session = { token: "expired", username: "t" };', sandbox);
   const afterExpiry = await vm.runInContext("pullSync(false)", sandbox);
   check("an expired session logs this device out (and keeps local data)",
@@ -221,7 +250,39 @@ console.log("\n--- Integration: verse loading pipeline ---");
   check("switching accounts wipes the previous person's stars and baselines",
     vm.runInContext("state.memorized.size === 0 && lastRemoteMemorized.size === 0 && lastRemotePos === null", sandbox));
   sandbox.fetch = realFetch;
-  vm.runInContext("renderMemorized = __realRenderMemorized;", sandbox);
+  vm.runInContext("renderChecklist = __realRenderChecklist;", sandbox);
+
+  {
+    const r = (js) => vm.runInContext(js, sandbox);
+    check("switching accounts wipes every kind of tick", r("ACTS.every((a) => Object.keys(state.marks[a.id]).length === 0)"));
+    check("ticks survive packing, for every ayah and both signs", r(`(() => {
+      const m = cleanMarks(null);
+      for (let i = 0; i < TOTAL_VERSES; i++) for (const a of ACTS) m[a.id][keyFromIndex(i).key] = i % 3 ? 31000000 + i : -(31000000 + i);
+      return JSON.stringify(unpackMarks(packMarks(m))) === JSON.stringify(m);
+    })()`));
+    check("bad saved ticks are ignored", r('(() => { const m = cleanMarks({ tajwid: { "2:287": 5, "x": 5, "0:1": 5, "2:3": "5", "2:4": 5 }, nope: { "1:1": 5 } }); return JSON.stringify(m) === JSON.stringify({ tajwid: { "2:4": 5 }, memorized: {}, tafsir: {} }); })()'));
+    check("an existing memorized list becomes ticks", r('memorizedFrom(addOldMemorized(cleanMarks(null), ["2:5", "bad", "114:6"])).size') === 2);
+    const step = r("nextStep");
+    check("next step: tajwid first", JSON.stringify(step("2:5", () => false)) === '{"act":"tajwid","key":"2:5"}');
+    check("next step: then hifdh, then tafsir", step("2:5", (a) => a === "tajwid").act === "memorized" && step("2:5", (a) => a !== "tafsir").act === "tafsir");
+    check("next step: a finished ayah leads to the next one", JSON.stringify(step("1:7", (a, k) => k === "1:7")) === '{"act":"tajwid","key":"2:1"}');
+    check("next step: after the last ayah comes the first", step("114:6", (a, k) => k === "114:6").key === "1:1");
+    check("next step: none left", step("1:1", () => true) === null);
+    check("today's steps leave out old and removed ticks", r('stepsSince({ tajwid: { "1:1": 100, "1:2": -100 }, tafsir: { "1:1": 99 }, memorized: { "1:1": 1 } }, 100)') === 1);
+    const list = r("checklistKeys");
+    const lm = { tajwid: { "2:5": 9, "2:10": 9 }, tafsir: { "1:2": 9 }, memorized: { "9:9": -9 } };
+    check("checklist: a surah lists all its ayahs", list("surah", 1, null, lm).length === 7);
+    check("checklist: a surah, one act", list("surah", 2, "tajwid", lm).join() === "2:5,2:10");
+    check("checklist: all my ticks, in Quran order, without removed ones", list("mine", null, null, lm).join() === "1:2,2:5,2:10");
+    const well = r("ayahsRecitedWell");
+    const ks = ["1:1", "1:1", "1:2", "1:2", "1:3"];
+    check("only ayahs heard right from start to end are offered as recited",
+      well({ perWord: ["said", "said", "said", "close", "said"], reached: 5 }, ks).join() === "1:1,1:3" &&
+      well({ perWord: ["said", "said", "said", "missed", "missed"], reached: 3 }, ks).join() === "1:1");
+    const link = (h) => JSON.stringify(r("linkTarget")(h));
+    check("widget links: real ayahs only", link("#check=1:6") === '{"to":"check","key":"1:6"}' && link("#ayah=2:286") === '{"to":"ayah","key":"2:286"}' &&
+      ["#check=1:8", "#ayah=0:1", "#check=115:1", "#ayah=2:0", "#other=1:1", "#x", ""].every((h) => link(h) === "null"));
+  }
 
   // --- Multi-ayah loop (v30) ---
   vm.runInContext('state.loop = { on: true, from: "2:1", to: "2:3" }; state.currentKey = "2:3";', sandbox);

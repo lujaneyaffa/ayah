@@ -1,6 +1,8 @@
 # Accounts + sync backend for the Ayah app (a static site on GitHub Pages can't
 # keep accounts by itself). Deploy: npx wrangler deploy (from this folder).
-# Secret (never in this file): npx wrangler secret put PEPPER
+# Secrets (never in this file):
+#   npx wrangler secret put PEPPER
+#   npx wrangler secret put RESEND_API_KEY   (sends the codes)
 name = "ayah-accounts"
 main = "src/index.js"
 compatibility_date = "2026-08-21"
@@ -10,3 +12,11 @@ preview_urls = false
 binding = "DB"
 database_name = "ayah-accounts"
 database_id = "2941a70d-1ff0-4577-8482-6488e39725d0"
+
+[vars]
+# "1" lets App Store version 1.0 keep making username accounts. Change to "0"
+# once the version with email accounts is live there.
+OLD_SIGNUP = "1"
+FROM_EMAIL = "12 Years <12years@4dasistas.ca>"
+# Most codes sent in a day. 4DASISTAS sends its emails from the same Resend account.
+MAILS_PER_DAY = "60"

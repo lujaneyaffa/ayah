@@ -1,8 +1,17 @@
-# 12 Years — memorize the Quran, one ayah at a time
+# 12 Years — small steps with the Quran
 
-A calm study partner for memorizing the Quran slowly. Read an ayah, listen to it,
-say it back, and keep your place. Named for the report that Umar ibn al-Khattab
-spent twelve years learning Surat al-Baqarah: there is no rush.
+Small acts of learning, one ayah at a time: say it with care (tajwid), memorize it
+(hifdh), sit with its meaning (tafsir), and tick what you did. Named for the report (Bayhaqi,
+Shu'ab al-Iman) that Umar ibn al-Khattab spent twelve years learning Surat
+al-Baqarah: there is no rush.
+
+Made with neurodivergent learners in mind. The rules every change must keep:
+- **Colour, always with a picture and a word.** Tajwid is amber, Hifdh
+  green, Tafsir purple. Never colour alone; text contrast at least 4.5:1.
+- **One small step.** The Checklist suggests one thing, and one is enough for a day.
+- **No streaks, no guilt, no red numbers.** Un-ticking is always kind.
+- **Comfort.** Text size (Aa), Focus (hides the extras), and less motion for
+  anyone whose device asks for it.
 
 A **free, fast, dependency-free static PWA** — no build step, no ads, works offline.
 (An account is optional and only used to keep your progress across devices.)
@@ -25,7 +34,7 @@ A **free, fast, dependency-free static PWA** — no build step, no ads, works of
    your devices to get the update.
 
 ## What it does
-- **Read** — one ayah at a time (Arabic + Saheeh International English with footnotes, built in,
+- **Ayah View** — one ayah at a time (Arabic + Saheeh International English with footnotes, built in,
   footnote markers stripped for clean reading), Previous / Next / Shuffle,
   arrow-key navigation, a new "daily verse" each day,
   plus **surah + ayah dropdowns** to jump anywhere in the Qur'an
@@ -34,11 +43,11 @@ A **free, fast, dependency-free static PWA** — no build step, no ads, works of
 - **Audio** — play recitation of the current ayah (like Quran.com) with 12
   reciters to choose from (Alafasy, Sudais, Al-Husary, al-Minshawi, and more)
   and **playback speed** (0.5×–2×); your choices are remembered
-- **Memorized** — mark verses (saved on-device), live count, plus a **Pages**
-  view: browse the actual Qur'an page by page (all 604), with every ayah
-  you've memorized glowing green right on the page — tap any ayah to mark or
-  unmark it from there
-- **Memorization check** — recite a whole Mushaf page out loud and watch it
+- **Page View** — the actual Quran page by page (all 604). *Read & tick*: choose a
+  colour and tap the ayahs you've done. *Recite*: say the page out loud (below)
+- **Checklist** — Tajwid, Hifdh, Tafsir for every ayah, by surah or all
+  your ticks, with one small step suggested at the top
+- **Recite** — recite a whole Mushaf page out loud and watch it
   follow along: words turn green as you get them right, amber when they were
   close, red when missed, and words you haven't reached yet stay neutral. The
   page reads as one continuous Mushaf-style block (readable-sized type, each
@@ -47,7 +56,8 @@ A **free, fast, dependency-free static PWA** — no build step, no ads, works of
   updates every few seconds while you recite. When you tap **Stop & Check** you get an exact
   account of what went wrong, ayah by ayah — *not heard*, *said differently*
   (with what it heard instead) or *close* — and tapping a mistake jumps to that
-  word in the page.
+  word in the page. Ayahs with every word heard can be ticked as Tajwid with one
+  tap; it checks words, not tajwid rules, and says so.
   Powered by **Tarteel AI's open Quran speech model**
   (`tarteel-ai/whisper-base-ar-quran`, the larger of the two Quran models
   Tarteel publishes) running **entirely on your device** — no audio ever leaves
@@ -118,20 +128,24 @@ macOS 15.6 supports Safari web widgets:
 | `test.js` | Node tests |
 
 ## Data & privacy
-Arabic text: Tanzil Project (CC BY 3.0). English: Saheeh International (Noor International Center), from QuranEnc.com v1.1.2. Both are built by `tools/build_quran_data.py`. Audio and tafsir: Quran.com / Quran Foundation. Memorized list + last verse live
+Arabic text: Tanzil Project (CC BY 3.0). English: Saheeh International (Noor International Center), from QuranEnc.com v1.1.2. Both are built by `tools/build_quran_data.py`. Audio and tafsir: Quran.com / Quran Foundation. Your ticks + last verse live
 only in your browser's `localStorage` — nothing leaves the device unless
 you log in to an account (below).
 
-## Accounts & device sync
-Anyone can make a free account (username + a 6–12 digit PIN, no email) from
-**👤 Account** at the bottom of the app. Your memorized ayahs, reading place and
-settings then follow you to every device you log in on. Rules: stars merge as a
-**union** (never lost), settings are last-write-wins, and two devices writing at
+## Accounts & saving
+Anyone can make an account (an email and a 6–12 digit PIN) from **👤 Account** at the bottom
+of the app. A 6-digit code sent to the inbox has to be typed in before the account exists, and the same
+goes for adding or changing an email. **Forgot your PIN?** emails a code too. Older accounts have a
+username, which still works; they can add an email. Your ticks, reading place and
+settings then save by themselves and follow you to every device you log in on (there
+is no sync button; a save that fails is retried). Rules: for each tick the **latest tap
+wins**, so nothing is lost and an un-tick stays off; settings are last-write-wins, and two devices writing at
 once are auto-merged (compare-and-swap on a version number).
 
 - PINs are scrambled with a secret server-side key + PBKDF2 and can't be read
-  back — there's **no PIN reset**, and 5 wrong tries locks that username for
-  15 minutes. **Delete account** (in the same panel) removes your synced copy.
+  back; 5 wrong tries locks that account for 15 minutes. A code works for 15 minutes and 5 tries.
+- At most 60 codes are sent a day (`MAILS_PER_DAY`), because 4DASISTAS uses the same Resend account.
+- **Delete account** (in the same panel) removes your synced copy.
 - Switching to a different account on a device starts that device from a clean
   slate, so people never inherit each other's stars.
 - The app is a static site, so accounts live on a tiny server of their own:
@@ -142,3 +156,16 @@ once are auto-merged (compare-and-swap on a version number).
   lost nobody's PIN can be checked again.
 - This replaces the old private-GitHub-repo + token sync; the `ayah-sync` repo
   is no longer used.
+
+### Testing the accounts server
+Never test on the live one. Copy `accounts-api/` somewhere else, add a `.dev.vars` with a made-up
+`PEPPER`, `RESEND_API_KEY=test` and `RESEND_URL` pointing at a small local server that writes each
+request to a file, load `schema.sql` with `npx wrangler d1 execute ayah-accounts --local --file schema.sql`,
+start `npx wrangler dev --local --port 8787`, then run `node accounts-api/test.mjs <that file>`.
+
+### Going live with email accounts (in this order)
+1. `npx wrangler d1 execute ayah-accounts --remote --file migrate-contact.sql` (only adds columns)
+2. `npx wrangler secret put RESEND_API_KEY` (typed by Lujane)
+3. `npx wrangler deploy`
+4. Push the app. The server must be first: the new app can't sign up on the old server.
+5. When App Store 1.0 is replaced, set `OLD_SIGNUP = "0"` and deploy again.

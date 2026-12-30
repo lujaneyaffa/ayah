@@ -1,7 +1,7 @@
 /* Service worker — network-first for the shell and the built-in Quran text
    (so updates flow), cache-first for recitation audio (replay of ayahs you've
    played, kept for a week at most), cache fallback everywhere */
-const VERSION = "v55";
+const VERSION = "v57";
 const SHELL_CACHE = `ayah-shell-${VERSION}`;
 const AUDIO_CACHE = `ayah-audio-${VERSION}`;
 // Memorization-check model + inference library: a ~100MB one-time download.

@@ -16,13 +16,13 @@ export async function sha256Hex(text) {
   return toHex(await crypto.subtle.digest('SHA-256', enc.encode(text)));
 }
 
-async function pepperedPin(pin, pepper) {
+export async function hmacHex(pin, pepper) {
   const key = await crypto.subtle.importKey('raw', enc.encode(pepper), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return toHex(await crypto.subtle.sign('HMAC', key, enc.encode(pin)));
 }
 
 export async function hashPin(pin, saltHex, iterations, pepper) {
-  const material = await crypto.subtle.importKey('raw', enc.encode(await pepperedPin(pin, pepper)), 'PBKDF2', false, ['deriveBits']);
+  const material = await crypto.subtle.importKey('raw', enc.encode(await hmacHex(pin, pepper)), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits(
     { name: 'PBKDF2', hash: 'SHA-256', salt: fromHex(saltHex), iterations },
     material,

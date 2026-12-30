@@ -1,7 +1,7 @@
 {
-  "name": "12 Years — Quran memorization",
+  "name": "12 Years — small steps with the Quran",
   "short_name": "12 Years",
-  "description": "A calm place to memorize the Quran slowly, one ayah at a time. Read, listen, and recite aloud. Free, works offline, no ads.",
+  "description": "Small acts of learning with the Quran, one ayah at a time. Clear colours, calm pages, no streaks. Free, works offline, no ads.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

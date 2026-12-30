@@ -4,7 +4,26 @@ CREATE TABLE IF NOT EXISTS accounts (
   salt TEXT NOT NULL,
   iterations INTEGER NOT NULL,
   pin_hash TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  email TEXT           -- confirmed with a code. Accounts from before 2027 may have only a username
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_email ON accounts(email);
+CREATE TABLE IF NOT EXISTS pending (   -- waiting for the code from the inbox
+  ticket_hash TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  account_id INTEGER,                   -- empty: a new account
+  salt TEXT,
+  iterations INTEGER,
+  pin_hash TEXT,
+  code_hash TEXT NOT NULL,
+  tries INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS resets (
+  account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL,
+  tries INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,

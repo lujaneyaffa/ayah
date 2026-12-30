@@ -62,7 +62,6 @@ const IS_APP = typeof location !== "undefined" && location.protocol === "capacit
 const LS_MEMORIZED = "ayah.memorized.v1";
 const LS_LAST = "ayah.lastVerse.v1";
 const LS_CHECK_PAGE = "ayah.checkPage.v1";
-const LS_MEM_PAGE = "ayah.memPage.v1";
 const TOTAL_PAGES = 604; // standard Madani Mushaf pagination
 const AUDIO_BASE = "https://verses.quran.com/";
 const LS_RECITER = "ayah.reciter.v1";
@@ -75,7 +74,7 @@ const LS_LOOP = "ayah.loop.v1"; // multi-ayah loop range { on, from, to }
 const LS_SPEED = "ayah.speed.v1";
 const LS_VERSION = "ayah.version.v1";
 const LS_NAV_AT = "ayah.lastNavAt.v1";
-const APP_VERSION = "v55"; // keep in sync with sw.js VERSION
+const APP_VERSION = "v57"; // keep in sync with sw.js VERSION
 const LS_DISPLAY = "ayah.display.v1";
 // Declared here, not in the sync section: `state` reads them at line ~224,
 // long before the sync section at the bottom would execute (TDZ crash otherwise).
@@ -83,6 +82,12 @@ const LS_SYNC_META = "ayah.syncMeta.v1";
 const LS_SYNC_ON = "ayah.syncOn.v1";
 const LS_SESSION = "ayah.session.v1";
 const LS_LAST_USER = "ayah.lastUser.v1";
+const LS_ACCT_WAIT = "ayah.acctWait.v1"; // the code we are waiting for, in case the app closes while you read the email
+const LS_MARKS = "ayah.marks.v1"; // the checklist: { act: { "2:5": when } }, minus = taken off
+const LS_UNSAVED = "ayah.unsaved.v1"; // true while a change has not reached the account yet
+const LS_PEN = "ayah.pen.v1";
+const LS_TEXT_SIZE = "ayah.textSize.v1";
+const LS_FOCUS = "ayah.focus.v1";
 // The old GitHub-token sync is gone; don't leave a personal access token sitting in storage.
 try { localStorage.removeItem("ayah.syncToken.v1"); } catch { /* ignore */ }
 // Older versions saved text, tafsir and audio details from Quran.com with no expiry.
@@ -158,12 +163,89 @@ function saveJSON(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* full disk etc. */ }
 }
 
+/* ---------- The checklist: three small acts, each with its own colour, picture and word ---------- */
+const icon = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ACTS = [
+  { id: "tajwid", label: "Tajwid", icon: icon('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>') },
+  // "memorized" is what saved data has always called it; people see Hifdh
+  { id: "memorized", label: "Hifdh", icon: icon('<path d="M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2L12 16.9 6.4 20l1.3-6.2L3 9.5l6.3-.7z"/>') },
+  { id: "tafsir", label: "Tafsir", icon: icon('<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>') }
+];
+const actById = (id) => ACTS.find((a) => a.id === id);
+
+// When something was ticked, in seconds since 2026. 1 = ticked before times were kept.
+const MARK_EPOCH = 1767225600;
+const MARK_OLD = 1;
+function validKey(key) {
+  if (typeof key !== "string" || !/^\d{1,3}:\d{1,3}$/.test(key)) return false;
+  const s = SURAHS[parseKey(key).chapter - 1], a = parseKey(key).ayah;
+  return !!s && a >= 1 && a <= s.ayahCount;
+}
+// Pure: keep only real acts, real ayahs and real times.
+function cleanMarks(raw) {
+  const out = {};
+  for (const { id } of ACTS) {
+    out[id] = {};
+    const from = raw && typeof raw === "object" ? raw[id] : null;
+    if (!from || typeof from !== "object") continue;
+    for (const [k, t] of Object.entries(from)) if (validKey(k) && Number.isInteger(t) && t !== 0) out[id][k] = t;
+  }
+  return out;
+}
+// Pure: the short form an account stores: "ayah.when ayah.when" in base 36.
+function packMarks(marks) {
+  const out = {};
+  for (const { id } of ACTS) {
+    out[id] = Object.entries(marks[id] || {}).map(([k, t]) => indexFromKey(k).toString(36) + "." + t.toString(36)).join(" ");
+  }
+  return out;
+}
+function unpackMarks(packed) {
+  const raw = {};
+  for (const { id } of ACTS) {
+    raw[id] = {};
+    const text = packed && typeof packed[id] === "string" ? packed[id] : "";
+    for (const part of text.split(" ")) {
+      const [i, t] = part.split(".").map((x) => parseInt(x, 36));
+      if (Number.isInteger(i) && i >= 0 && i < TOTAL_VERSES && Number.isInteger(t)) raw[id][keyFromIndex(i).key] = t;
+    }
+  }
+  return cleanMarks(raw);
+}
+// Pure: for each ayah the latest tap wins, on whichever device it was made. So
+// a tick is never lost, and one you took off does not come back.
+function mergeMarks(mine, theirs) {
+  const out = cleanMarks(mine);
+  for (const { id } of ACTS) {
+    for (const [k, t] of Object.entries((theirs && theirs[id]) || {})) {
+      if (Math.abs(t) > Math.abs(out[id][k] || 0)) out[id][k] = t;
+    }
+  }
+  return out;
+}
+// Pure: ayahs on an old memorized list that were never taken off since.
+function addOldMemorized(marks, keys) {
+  for (const k of keys || []) if (validKey(k) && !marks.memorized[k]) marks.memorized[k] = MARK_OLD;
+  return marks;
+}
+const memorizedFrom = (marks) => new Set(Object.keys(marks.memorized).filter((k) => marks.memorized[k] > 0));
+const startMarks = addOldMemorized(cleanMarks(loadJSON(LS_MARKS, {})), loadJSON(LS_MEMORIZED, []));
+
 /* ---------- State ---------- */
 const state = {
   view: "read",
   currentKey: "1:1",
-  memorized: new Set(loadJSON(LS_MEMORIZED, [])),
-  memView: "list",
+  marks: startMarks,
+  memorized: memorizedFrom(startMarks), // the memorized ticks again, as a Set
+  listMode: "surah", // Checklist: "surah" (one surah) or "mine" (everything ticked)
+  listSurah: null,
+  listAct: null, // show only one act, or null for all
+  listMax: 200,
+  pageMode: "tick", // Page View: "tick" or "recite"
+  pen: actById(loadJSON(LS_PEN, "")) ? loadJSON(LS_PEN, "") : "memorized",
+  textSize: Math.max(0, Math.min(2, Number(loadJSON(LS_TEXT_SIZE, 0)) || 0)),
+  focus: loadJSON(LS_FOCUS, false) === true,
+  unsaved: loadJSON(LS_UNSAVED, false) === true,
   installed: false,
   deferredPrompt: null,
   reciterId: Number(loadJSON(LS_RECITER, 7)),
@@ -172,10 +254,10 @@ const state = {
   wordTiming: null, // { key, reciterId, segs, prop } — active word-highlight timing
   wordCountFor: 0, // word count of the currently rendered ayah (for fallback timing)
   loadedAudioId: null, // "reciter:verseKey" currently loaded in the <audio> element
-  checkRefWords: [], // display-form words of the page shown on the Check tab
+  checkRefWords: [], // display-form words of the page shown for reciting
   checkAyahOf: [],   // the ayah number of each of those words (same indexing)
+  checkKeyOf: [],    // and its full key, "2:5"
   checkPage: Math.max(1, Math.min(TOTAL_PAGES, Number(loadJSON(LS_CHECK_PAGE, 1)) || 1)),
-  memPage: Math.max(1, Math.min(TOTAL_PAGES, Number(loadJSON(LS_MEM_PAGE, 1)) || 1)),
   autoPlay: loadJSON(LS_AUTO, false),
   repeat: Number(loadJSON(LS_REPEAT, 1)),
   loop: normalizeLoop(loadJSON(LS_LOOP, null)),
@@ -203,14 +285,23 @@ const dom = {
   memSub: $("#memSub"),
   memList: $("#memList"),
   memPageReader: $("#memPageReader"),
-  memPagePrev: $("#memPagePrev"),
-  memPageNext: $("#memPageNext"),
-  memPageInput: $("#memPageInput"),
   memPageSurah: $("#memPageSurah"),
   memPageKey: $("#memPageKey"),
   memPageStatus: $("#memPageStatus"),
   memPageArabic: $("#memPageArabic"),
-  memSubtabs: document.querySelectorAll(".mem-subtab"),
+  listTabs: document.querySelectorAll("[data-listmode]"),
+  pageTabs: document.querySelectorAll("[data-pagemode]"),
+  pageRecite: $("#pageRecite"),
+  penRow: $("#penRow"),
+  actFilter: $("#actFilter"),
+  listSurah: $("#listSurah"),
+  listMore: $("#listMore"),
+  ayahTicks: $("#ayahTicks"),
+  stepTitle: $("#stepTitle"),
+  stepText: $("#stepText"),
+  stepGo: $("#stepGo"),
+  btnSize: $("#btnSize"),
+  btnFocus: $("#btnFocus"),
   readCard: $("#readCard"),
   readSurah: $("#readSurah"),
   readKey: $("#readKey"),
@@ -219,8 +310,6 @@ const dom = {
   readNotes: $("#readNotes"),
   readNotesText: $("#readNotesText"),
   readMeta: $("#readMeta"),
-  btnMemorize: $("#btnMemorize"),
-  memLabel: $("#memLabel"),
   btnPrev: $("#btnPrev"),
   btnNext: $("#btnNext"),
   btnShuffle: $("#btnShuffle"),
@@ -249,7 +338,6 @@ const dom = {
   dispAr: $("#dispAr"),
   dispTafsir: $("#dispTafsir"),
   readTafsir: $("#readTafsir"),
-  syncNow: $("#syncNow"),
   syncSetup: $("#syncSetup"),
   syncPanel: $("#syncPanel"),
   acctOut: $("#acctOut"),
@@ -262,6 +350,24 @@ const dom = {
   acctLogout: $("#acctLogout"),
   acctDelPin: $("#acctDelPin"),
   acctDelete: $("#acctDelete"),
+  acctForgot: $("#acctForgot"),
+  acctReset: $("#acctReset"),
+  acctResetText: $("#acctResetText"),
+  acctCode: $("#acctCode"),
+  acctNewPin: $("#acctNewPin"),
+  acctSetPin: $("#acctSetPin"),
+  acctResetBack: $("#acctResetBack"),
+  acctVerify: $("#acctVerify"),
+  acctVerifyText: $("#acctVerifyText"),
+  acctVerifyCode: $("#acctVerifyCode"),
+  acctVerifySend: $("#acctVerifySend"),
+  acctVerifyBack: $("#acctVerifyBack"),
+  acctContactBox: $("#acctContactBox"),
+  acctContactTitle: $("#acctContactTitle"),
+  acctContactText: $("#acctContactText"),
+  acctContact: $("#acctContact"),
+  acctContactPin: $("#acctContactPin"),
+  acctContactSave: $("#acctContactSave"),
   acctMsg: $("#acctMsg"),
   syncStatus: $("#syncStatus"),
   appVersion: $("#appVersion"),
@@ -277,6 +383,7 @@ const dom = {
   checkStatus: $("#checkStatus"),
   checkResult: $("#checkResult"),
   checkPageInput: $("#checkPageInput"),
+  checkWholePage: $("#checkWholePage"),
   checkPagePrev: $("#checkPagePrev"),
   checkPageNext: $("#checkPageNext"),
   checkCard: $("#checkCard")
@@ -536,11 +643,53 @@ async function loadTafsir(key) {
    ================================================================ */
 let readToken = 0;
 
-function updateMemButton() {
-  const isMem = state.memorized.has(state.currentKey);
-  dom.btnMemorize.classList.toggle("is-on", isMem);
-  dom.btnMemorize.setAttribute("aria-pressed", String(isMem));
-  dom.memLabel.textContent = isMem ? "Memorized ✓" : "Memorize";
+/* ---------- Ticking ---------- */
+function isDone(act, key) {
+  return act === "memorized" ? state.memorized.has(key) : state.marks[act][key] > 0;
+}
+function saveMarks() {
+  saveJSON(LS_MARKS, state.marks);
+  saveJSON(LS_MEMORIZED, [...state.memorized]);
+}
+function setMark(act, key, on) {
+  const now = Math.floor(Date.now() / 1000) - MARK_EPOCH;
+  const t = Math.max(2, now, Math.abs(state.marks[act][key] || 0) + 1); // always later than the last tap
+  state.marks[act][key] = on ? t : -t;
+  if (act === "memorized") { if (on) state.memorized.add(key); else state.memorized.delete(key); }
+  saveMarks();
+  queuePush();
+}
+const TICK_WORDS = {
+  tajwid: "Said out loud, with care ✓",
+  memorized: "Masha'Allah, that one is yours now ★",
+  tafsir: "You sat with its meaning ✓"
+};
+function toggleMark(act, key) {
+  const on = !isDone(act, key);
+  setMark(act, key, on);
+  toast(on ? TICK_WORDS[act] : "Tick taken off. Come back to it whenever you like.");
+  return on;
+}
+// A tick button: colour, picture and word together, so it never relies on colour alone.
+function makeTick(act, key, withLabel) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = `tick act-${act.id}${withLabel ? "" : " tick-small"}`;
+  b.dataset.act = act.id;
+  b.dataset.key = key;
+  b.innerHTML = act.icon + (withLabel ? `<span>${act.label}</span>` : "");
+  paintTick(b);
+  return b;
+}
+function paintTick(b) {
+  const act = actById(b.dataset.act), on = isDone(act.id, b.dataset.key);
+  b.classList.toggle("is-on", on);
+  b.setAttribute("aria-pressed", String(on));
+  b.setAttribute("aria-label", `${act.label}, ${surahNameFor(b.dataset.key)} ${b.dataset.key}`);
+}
+function updateAyahTicks() {
+  dom.ayahTicks.textContent = "";
+  for (const act of ACTS) dom.ayahTicks.appendChild(makeTick(act, state.currentKey, true));
 }
 
 async function renderRead() {
@@ -561,7 +710,7 @@ async function renderRead() {
     populateAyahSelect(chap);
   }
   dom.readAyahSelect.value = String(parseKey(key).ayah);
-  updateMemButton();
+  updateAyahTicks();
 
   const wantTrans = state.display.includes("en");
   const wantTafsir = state.display.includes("tafsir");
@@ -658,7 +807,7 @@ async function renderRead() {
     saveJSON(LS_NAV_AT, state.lastNavAt);
     queuePush(); // last-read position follows you across devices
   }
-  if (state.view === "read") updateMemButton();
+  if (state.view === "read") updateAyahTicks();
   refreshAudio(key); // fire-and-forget; doesn't block the verse display
 }
 
@@ -735,7 +884,7 @@ async function refreshAudio(key) {
   const audioId = `${state.reciterId}:${key}`;
   // This verse is already loaded AND actively playing: renderRead() runs on
   // plenty of things that have nothing to do with the audio (returning to the
-  // Read tab, toggling English/Arabic, every cloud-sync tick, the app coming
+  // Ayah View, toggling English/Arabic, every cloud-sync tick, the app coming
   // back to the foreground) and every one of them used to land here and
   // reassign src + play(), snapping the recitation back to 0:00 mid-verse —
   // the "random cut-offs". Leave live playback completely alone.
@@ -921,46 +1070,151 @@ function setLoopEndpoint(which, chap, ayah) {
   queuePush();
   syncLoopUI();
 }
-function toggleMemorize() {
-  const key = state.currentKey;
-  if (state.memorized.has(key)) {
-    state.memorized.delete(key);
-    toast("Taken off your list. Come back to it whenever you like.");
-  } else {
-    state.memorized.add(key);
-    toast("Masha'Allah — that one is yours now ★");
-  }
-  saveJSON(LS_MEMORIZED, [...state.memorized]);
-  queuePush();
-  updateMemButton();
-  renderMemorized();
-}
 /* ================================================================
-   Memorized view
+   Checklist
    ================================================================ */
-function renderMemorized() {
-  const keys = [...state.memorized].sort((a, b) => indexFromKey(a) - indexFromKey(b));
-  dom.memCount.textContent = keys.length;
-  dom.memHeadline.textContent =
-    keys.length === 0 ? "Your first ayah is waiting" : keys.length === 1 ? "1 ayah memorized, masha'Allah" : `${keys.length} ayahs memorized`;
-  dom.memSub.textContent =
-    keys.length ? "Take your time. Come back to review whenever you like." : "Mark an ayah when it feels like yours.";
-  renderMemList(keys);
-  applyMemView();
+// Pure: the next small thing to do, starting from an ayah: the first act not
+// ticked yet (tajwid, hifdh, tafsir), then on to the next ayah.
+function nextStep(fromKey, done) {
+  const start = indexFromKey(fromKey);
+  for (let i = 0; i < TOTAL_VERSES; i++) {
+    const key = keyFromIndex((start + i) % TOTAL_VERSES).key;
+    const act = ACTS.find((a) => !done(a.id, key));
+    if (act) return { act: act.id, key };
+  }
+  return null;
+}
+// Pure: how many ticks were made since the start of a day.
+function stepsSince(marks, dayStart) {
+  let n = 0;
+  for (const { id } of ACTS) for (const t of Object.values(marks[id])) if (t >= dayStart) n++;
+  return n;
+}
+function startOfToday() {
+  return Math.max(2, Math.floor(new Date().setHours(0, 0, 0, 0) / 1000) - MARK_EPOCH);
 }
 
-function applyMemView() {
-  const showPages = state.memView === "pages";
-  dom.memList.hidden = showPages;
-  dom.memPageReader.hidden = !showPages;
-  dom.memSubtabs.forEach((t) => {
-    const on = t.dataset.memview === state.memView;
+let shownStep = null;
+function renderStep() {
+  const today = stepsSince(state.marks, startOfToday());
+  shownStep = nextStep(state.currentKey, isDone);
+  dom.stepTitle.textContent = today ? `${today} small step${today === 1 ? "" : "s"} today, masha'Allah` : "One small step for today";
+  if (!shownStep) { dom.stepText.textContent = "Every ayah, every step. Allahumma barik."; dom.stepGo.hidden = true; return; }
+  const where = `${surahNameFor(shownStep.key)} ${shownStep.key}`;
+  const what = {
+    tajwid: `Listen to ${where}, then say it slowly, once.`,
+    memorized: `Spend a minute memorizing ${where}.`,
+    tafsir: `Read what ${where} means.`
+  }[shownStep.act];
+  dom.stepText.textContent = today ? `That is enough for today. If you'd like more: ${what.charAt(0).toLowerCase() + what.slice(1)}` : what;
+  dom.stepGo.hidden = false;
+}
+function doStep() {
+  if (!shownStep) return;
+  const { act, key } = shownStep;
+  if (key !== state.currentKey) { state.currentKey = key; navPending = true; }
+  if (act === "tafsir" && !state.display.includes("tafsir")) {
+    state.display = [...state.display, "tafsir"];
+    saveJSON(LS_DISPLAY, state.display);
+    refreshDisplayCheckboxes();
+  }
+  setView("read");
+}
+
+// Pure: the ayahs the list shows, in Quran order.
+function checklistKeys(mode, surahId, act, marks) {
+  const done = (id, k) => marks[id][k] > 0;
+  if (mode === "surah") {
+    const keys = Array.from({ length: surahById(surahId).ayahCount }, (_, i) => `${surahId}:${i + 1}`);
+    return act ? keys.filter((k) => done(act, k)) : keys;
+  }
+  const mine = new Set();
+  for (const { id } of ACTS) if (!act || act === id) for (const k of Object.keys(marks[id])) if (done(id, k)) mine.add(k);
+  return [...mine].sort((a, b) => indexFromKey(a) - indexFromKey(b));
+}
+
+function renderChecklistHead() {
+  const all = checklistKeys("mine", null, null, state.marks).length;
+  dom.memCount.textContent = all;
+  dom.memHeadline.textContent = all === 0 ? "Small steps count" : `You've spent time with ${all} ayah${all === 1 ? "" : "s"}`;
+  dom.memSub.textContent = "Tick whatever you did. One tick is enough for a day.";
+  const surah = state.listSurah || parseKey(state.currentKey).chapter;
+  dom.actFilter.textContent = "";
+  const chip = (id, html, on) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `act-chip${id ? " act-" + id : ""}${on ? " is-on" : ""}`;
+    b.dataset.act = id || "";
+    b.setAttribute("aria-pressed", String(on));
+    b.innerHTML = html;
+    dom.actFilter.appendChild(b);
+  };
+  chip(null, "<span>All</span>", !state.listAct);
+  for (const a of ACTS) {
+    const n = checklistKeys(state.listMode, surah, a.id, state.marks).length;
+    chip(a.id, `${a.icon}<span>${a.label}</span><b>${n}</b>`, state.listAct === a.id);
+  }
+}
+
+// Opens at the ayah you're on, not at the top of a long surah.
+function openChecklist() {
+  if (state.listMode === "surah") state.listMax = Math.max(state.listMax, parseKey(state.currentKey).ayah + 20);
+  renderChecklist();
+  const row = [...dom.memList.children].find((li) => li.firstChild.dataset && li.firstChild.dataset.open === state.currentKey);
+  dom.memList.scrollTop = row ? row.offsetTop : 0;
+}
+
+function renderChecklist() {
+  renderChecklistHead();
+  if (state.view !== "checklist") return; // the list itself is only drawn when you can see it
+  renderStep();
+  const surah = state.listSurah || parseKey(state.currentKey).chapter;
+  dom.listTabs.forEach((t) => {
+    const on = t.dataset.listmode === state.listMode;
     t.classList.toggle("is-active", on);
     t.setAttribute("aria-selected", String(on));
   });
-  if (showPages) renderMemPage(state.memPage);
+  dom.listSurah.hidden = state.listMode !== "surah";
+  dom.listSurah.value = String(surah);
+  const keys = checklistKeys(state.listMode, surah, state.listAct, state.marks);
+  // the list can draw before the text has loaded: fill in the Arabic once it has
+  if (keys.length && !quranData) loadQuran().then(renderChecklist).catch(() => {});
+  dom.memList.textContent = "";
+  if (!keys.length) {
+    const li = document.createElement("li");
+    li.className = "empty-state";
+    li.textContent = state.listAct
+      ? `No ${actById(state.listAct).label} ticks here yet. There's no rush.`
+      : "Nothing ticked yet. Say one ayah out loud, tick it, and that's a step.";
+    dom.memList.appendChild(li);
+  }
+  for (const key of keys.slice(0, state.listMax)) {
+    const li = document.createElement("li");
+    li.className = "mem-item";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "mem-open";
+    open.dataset.open = key;
+    open.setAttribute("aria-label", `Open ${surahNameFor(key)} ${key}`);
+    const name = document.createElement("span");
+    name.className = "mem-key";
+    name.textContent = key;
+    const text = document.createElement("span");
+    text.className = "mem-meaning";
+    text.lang = "ar"; text.dir = "rtl";
+    text.textContent = (quranData && quranData.ar[key]) || "";
+    open.appendChild(name);
+    open.appendChild(text);
+    li.appendChild(open);
+    for (const act of ACTS) li.appendChild(makeTick(act, key, false));
+    dom.memList.appendChild(li);
+  }
+  dom.listMore.hidden = keys.length <= state.listMax;
 }
 
+/* ================================================================
+   Page View: one Mushaf page, to tick or to recite
+   ================================================================ */
 // Pure: the Mushaf page an ayah is on, from the first ayah of every page.
 function pageOfKey(pageStarts, key) {
   const at = indexFromKey(key);
@@ -969,45 +1223,92 @@ function pageOfKey(pageStarts, key) {
   return page;
 }
 
-// After you move on the Read tab, the page views follow you there once. Pages
-// you turn yourself afterwards stay where you left them.
-const followedKey = { mem: null, check: null };
-async function followReading(which) {
+function showPage(page) {
+  state.checkPage = page;
+  saveJSON(LS_CHECK_PAGE, page);
+  if (dom.checkPageInput) dom.checkPageInput.value = String(page);
+}
+let drawnRecite = null; // what the recite page holds now, so a result stays put when you come back to it
+function renderPageView() {
+  const tick = state.pageMode === "tick";
+  dom.pageTabs.forEach((t) => {
+    const on = t.dataset.pagemode === state.pageMode;
+    t.classList.toggle("is-active", on);
+    t.setAttribute("aria-selected", String(on));
+  });
+  dom.memPageReader.hidden = !tick;
+  dom.pageRecite.hidden = tick;
+  if (tick) return renderMemPage(state.checkPage);
+  const want = `${state.checkPage}|${state.checkOnly || ""}`;
+  if (want === drawnRecite) return Promise.resolve();
+  drawnRecite = want;
+  return renderCheckPage(state.checkPage);
+}
+function setPageMode(mode) {
+  if (state.pageMode === mode) return;
+  if (checkRec.active || checkRec.starting) resetCheckState(); // never leave the mic on behind another screen
+  state.checkOnly = null;
+  state.pageMode = mode;
+  renderPageView();
+}
+
+// After you move in Ayah View, Page View follows you there once. Pages you
+// turn yourself afterwards stay where you left them.
+let followedKey = null;
+async function followReading() {
   const q = await loadQuran();
   const key = state.currentKey;
-  if (followedKey[which] === key || (which === "check" && checkRec.active)) return;
-  followedKey[which] = key;
-  const page = pageOfKey(q.pages, key);
-  if (page === (which === "mem" ? state.memPage : state.checkPage)) return; // already there
-  if (which === "mem") {
-    state.memPage = page;
-    saveJSON(LS_MEM_PAGE, page);
-    if (state.memView === "pages") renderMemPage(page);
-  } else {
-    state.checkPage = page;
-    saveJSON(LS_CHECK_PAGE, page);
-    if (dom.checkPageInput) dom.checkPageInput.value = String(page);
-    renderCheckPage(page);
+  if (followedKey !== key && !checkRec.active) {
+    followedKey = key;
+    state.checkOnly = null;
+    showPage(pageOfKey(q.pages, key));
   }
+  await renderPageView();
+}
+
+// Links from the iPhone widget. #check=1:6 (its Recite button) opens that one
+// ayah ready to recite; #ayah=1:6 (a tap on the ayah) shows it in Ayah View.
+// Neither moves your saved place.
+function linkTarget(hash) {
+  const m = /^#(check|ayah)=(\d{1,3}:\d{1,3})$/.exec(hash || "");
+  return m && validKey(m[2]) ? { to: m[1], key: m[2] } : null;
+}
+async function openLink() {
+  const link = linkTarget(location.hash);
+  if (!link) return;
+  history.replaceState(null, "", location.pathname + location.search); // so the same link works again
+  if (link.to === "check") { await openCheckKey(link.key); return; }
+  state.currentKey = link.key;
+  if (state.view === "read") await renderRead(); else setView("read");
+}
+async function openCheckKey(key) {
+  const page = pageOfKey((await loadQuran()).pages, key);
+  resetCheckState();
+  followedKey = state.currentKey;
+  state.checkOnly = key;
+  state.pageMode = "recite";
+  showPage(page);
+  setView("page");
 }
 
 let memPageToken = 0;
 async function renderMemPage(pageNumber) {
   if (!dom.memPageArabic) return;
   const token = ++memPageToken;
+  renderPens();
   dom.memPageStatus.textContent = "Opening the page…";
   dom.memPageArabic.textContent = "";
-  if (dom.memPageInput) dom.memPageInput.value = String(pageNumber);
   try {
     const data = await loadPage(pageNumber);
     if (token !== memPageToken) return;
     dom.memPageKey.textContent = `Page ${pageNumber}`;
-    const firstSurah = data.verses.length ? surahNameFor(data.verses[0].key) : "";
-    const lastSurah = data.verses.length ? surahNameFor(data.verses[data.verses.length - 1].key) : "";
-    dom.memPageSurah.textContent = firstSurah === lastSurah ? firstSurah : `${firstSurah} – ${lastSurah}`;
-    buildMushafRows(dom.memPageArabic, data.verses, (v) =>
-      state.memorized.has(v.key) ? "ayah-mem" : "ayah-neutral"
-    );
+    dom.memPageSurah.textContent = pageSurahs(data.verses);
+    buildMushafRows(dom.memPageArabic, data.verses, () => "ayah-neutral");
+    dom.memPageArabic.querySelectorAll(".ayah-group").forEach((g) => {
+      g.setAttribute("role", "button");
+      g.tabIndex = 0;
+    });
+    paintPageTicks();
     dom.memPageStatus.textContent = "";
   } catch (err) {
     if (token !== memPageToken) return;
@@ -1015,83 +1316,49 @@ async function renderMemPage(pageNumber) {
     dom.memPageStatus.textContent = "This page didn't open. Close the app and open it again.";
   }
 }
-
-function goMemPage(delta) {
-  const next = Math.max(1, Math.min(TOTAL_PAGES, state.memPage + delta));
-  if (next === state.memPage) return;
-  state.memPage = next;
-  saveJSON(LS_MEM_PAGE, next);
-  renderMemPage(next);
+function pageSurahs(verses) {
+  const first = verses.length ? surahNameFor(verses[0].key) : "";
+  const last = verses.length ? surahNameFor(verses[verses.length - 1].key) : "";
+  return first === last ? first : `${first} – ${last}`;
 }
-
-function toggleMemFromPage(key) {
-  if (state.memorized.has(key)) {
-    state.memorized.delete(key);
-    toast("Taken off your list. Come back to it whenever you like.");
-  } else {
-    state.memorized.add(key);
-    toast("Masha'Allah — that one is yours now ★");
-  }
-  saveJSON(LS_MEMORIZED, [...state.memorized]);
-  renderMemorized();
+function paintPageTicks() {
+  dom.memPageArabic.querySelectorAll(".ayah-group").forEach((g) => {
+    const on = isDone(state.pen, g.dataset.key);
+    g.className = `ayah-group ${on ? "ayah-mem act-" + state.pen : "ayah-neutral"}`;
+    g.setAttribute("aria-pressed", String(on));
+  });
 }
-
-function renderMemList(keys) {
-  dom.memList.innerHTML = "";
-  // the list can draw before the text has loaded: fill in the Arabic once it has
-  if (keys.length && !quranData) loadQuran().then(() => renderMemorized()).catch(() => {});
-
-  if (!keys.length) {
-    const li = document.createElement("li");
-    li.className = "empty-state";
-    li.innerHTML = '<span class="big">🕌</span>Your list is waiting for its first ayah.<br/>Tap ★ Memorize when an ayah feels like yours.';
-    dom.memList.appendChild(li);
-    return;
-  }
-
-  for (const key of keys) {
-    const li = document.createElement("li");
-    const { chapter, ayah } = parseKey(key);
-    const s = surahById(chapter);
-    const text = quranData && quranData.ar[key];
-    li.className = "mem-item";
-    li.innerHTML = `
-      <span class="mem-key">${s.id}:${ayah}</span>
-      <span class="mem-meaning">${text ? escaped(text) : s.name}</span>
-      <button class="mem-unmem" title="Remove from memorized" aria-label="Remove ${key}">✕</button>
-    `;
-    const chip = li.querySelector(".mem-meaning");
-    const label = document.createElement("span");
-    label.className = "mem-meta";
-    label.textContent = s.name;
-    li.insertBefore(label, chip);
-    li.addEventListener("click", (e) => {
-      if (e.target.classList.contains("mem-unmem")) {
-        state.memorized.delete(key);
-        saveJSON(LS_MEMORIZED, [...state.memorized]);
-        renderMemorized();
-        toast("Taken off your list. Come back to it whenever you like.");
-      } else {
-        state.currentKey = key;
-        setView("read");
-      }
-    });
-    dom.memList.appendChild(li);
+function renderPens() {
+  dom.penRow.textContent = "";
+  for (const a of ACTS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    const on = a.id === state.pen;
+    b.className = `act-chip act-${a.id}${on ? " is-on" : ""}`;
+    b.dataset.act = a.id;
+    b.setAttribute("aria-pressed", String(on));
+    b.innerHTML = `${a.icon}<span>${a.label}</span>`;
+    dom.penRow.appendChild(b);
   }
 }
 
-function escaped(str) {
-  const d = document.createElement("div");
-  d.textContent = str;
-  return d.innerHTML;
+/* ---------- Comfort: bigger text, and a focus mode with only the essentials ---------- */
+function applyComfort() {
+  const root = document.documentElement;
+  if (!root) return;
+  root.dataset.size = String(state.textSize);
+  root.classList.toggle("focus", state.focus);
+  dom.btnFocus.classList.toggle("is-on", state.focus);
+  dom.btnFocus.setAttribute("aria-pressed", String(state.focus));
 }
+
 /* ================================================================
    View switching + events
    ================================================================ */
 function setView(name) {
-  // Leaving the Check tab must never leave the mic listening in the
+  // Leaving Page View must never leave the mic listening in the
   // background with no visible recording UI — stop and discard silently.
-  if (state.view === "check" && name !== "check" && checkRec.active) {
+  if (state.view === "page" && name !== "page" && (checkRec.active || checkRec.starting)) {
     resetCheckState();
   }
   state.view = name;
@@ -1103,28 +1370,73 @@ function setView(name) {
   dom.views.forEach((v) => v.classList.toggle("is-active", v.dataset.view === name));
 
   if (name === "read") renderRead();
-  if (name === "memorized") {
-    renderMemorized();
-    followReading("mem").catch(() => {});
-  }
-  if (name === "check") followReading("check").catch(() => {});
+  if (name === "checklist") openChecklist();
+  if (name === "page") followReading().catch(() => {});
 }
 
 function wireEvents() {
   dom.tabs.forEach((t) =>
     t.addEventListener("click", () => setView(t.dataset.view))
   );
-  dom.memSubtabs.forEach((t) =>
+  dom.listTabs.forEach((t) =>
     t.addEventListener("click", () => {
-      state.memView = t.dataset.memview;
-      applyMemView();
+      state.listMode = t.dataset.listmode;
+      state.listMax = 200;
+      renderChecklist();
     })
   );
+  dom.pageTabs.forEach((t) => t.addEventListener("click", () => setPageMode(t.dataset.pagemode)));
+  dom.listSurah.addEventListener("change", () => {
+    state.listSurah = Number(dom.listSurah.value);
+    state.listMax = 200;
+    renderChecklist();
+  });
+  dom.listMore.addEventListener("click", () => { state.listMax += 200; renderChecklist(); });
+  dom.actFilter.addEventListener("click", (e) => {
+    const b = e.target.closest(".act-chip");
+    if (!b) return;
+    state.listAct = b.dataset.act || null;
+    state.listMax = 200;
+    renderChecklist();
+  });
+  dom.memList.addEventListener("click", (e) => {
+    const tick = e.target.closest(".tick"), open = e.target.closest(".mem-open");
+    if (tick) {
+      // the row stays where it is, so a second tap undoes the first
+      toggleMark(tick.dataset.act, tick.dataset.key);
+      paintTick(tick);
+      renderChecklistHead();
+      renderStep();
+    } else if (open) {
+      state.currentKey = open.dataset.open;
+      navPending = true;
+      setView("read");
+    }
+  });
+  dom.stepGo.addEventListener("click", doStep);
+  dom.ayahTicks.addEventListener("click", (e) => {
+    const tick = e.target.closest(".tick");
+    if (!tick) return;
+    toggleMark(tick.dataset.act, tick.dataset.key);
+    paintTick(tick);
+    renderChecklist();
+  });
+  dom.btnSize.addEventListener("click", () => {
+    state.textSize = (state.textSize + 1) % 3;
+    saveJSON(LS_TEXT_SIZE, state.textSize);
+    applyComfort();
+    toast(["Text size: normal", "Text size: large", "Text size: largest"][state.textSize]);
+  });
+  dom.btnFocus.addEventListener("click", () => {
+    state.focus = !state.focus;
+    saveJSON(LS_FOCUS, state.focus);
+    applyComfort();
+    toast(state.focus ? "Focus on. Just the ayah." : "Focus off");
+  });
 
   dom.btnPrev.addEventListener("click", goPrev);
   dom.btnNext.addEventListener("click", goNext);
   dom.btnShuffle.addEventListener("click", goShuffle);
-  dom.btnMemorize.addEventListener("click", toggleMemorize);
   dom.btnQuranCom.addEventListener("click", () => {
     window.open(`https://quran.com/${state.currentKey}`, "_blank", "noopener");
   });
@@ -1147,32 +1459,35 @@ function wireEvents() {
       if (!isFinite(n) || n < 1) n = 1;
       if (n > TOTAL_PAGES) n = TOTAL_PAGES;
       dom.checkPageInput.value = String(n);
-      state.checkPage = n;
-      saveJSON(LS_CHECK_PAGE, n);
-      renderCheckPage(n);
+      state.checkOnly = null;
+      showPage(n);
+      renderPageView();
     });
-    renderCheckPage(state.checkPage);
-  }
-  if (dom.memPagePrev) dom.memPagePrev.addEventListener("click", () => goMemPage(-1));
-  if (dom.memPageNext) dom.memPageNext.addEventListener("click", () => goMemPage(1));
-  if (dom.memPageInput) {
-    dom.memPageInput.addEventListener("change", () => {
-      let n = parseInt(dom.memPageInput.value, 10);
-      if (!isFinite(n) || n < 1) n = 1;
-      if (n > TOTAL_PAGES) n = TOTAL_PAGES;
-      state.memPage = n;
-      saveJSON(LS_MEM_PAGE, n);
-      renderMemPage(n);
+    if (dom.checkWholePage) dom.checkWholePage.addEventListener("click", () => {
+      state.checkOnly = null;
+      resetCheckState();
+      renderPageView();
     });
   }
-  if (dom.memPageArabic) {
-    dom.memPageArabic.addEventListener("click", (e) => {
-      const group = e.target.closest(".ayah-group");
-      if (!group || !group.dataset.key) return;
-      toggleMemFromPage(group.dataset.key);
-    });
-    addSwipeNav(dom.memPageReader, () => goMemPage(1), () => goMemPage(-1));
-  }
+  dom.penRow.addEventListener("click", (e) => {
+    const b = e.target.closest(".act-chip");
+    if (!b) return;
+    state.pen = b.dataset.act;
+    saveJSON(LS_PEN, state.pen);
+    renderPens();
+    paintPageTicks();
+  });
+  const tickFromPage = (e) => {
+    const group = e.target.closest(".ayah-group");
+    if (!group || !group.dataset.key) return;
+    toggleMark(state.pen, group.dataset.key);
+    paintPageTicks();
+    renderChecklist();
+  };
+  dom.memPageArabic.addEventListener("click", tickFromPage);
+  dom.memPageArabic.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tickFromPage(e); }
+  });
 
   addSwipeNav(dom.readCard, goNext, goPrev);
   addSwipeNav(dom.checkCard, () => { if (!checkRec.active) goCheckPage(1); }, () => { if (!checkRec.active) goCheckPage(-1); });
@@ -1361,8 +1676,8 @@ async function onBackOnline() {
       setTimeout(() => location.reload(), 1200);
       return;
     }
-    // Data refresh over the fresh connection: same order as the Sync now
-    // button — push this device's real state, then adopt the cloud position.
+    // Data refresh over the fresh connection: push this device's real state,
+    // then adopt the cloud position.
     if (state.syncOn && state.session) {
       const pushed = await pushSync();
       await pullSync(true);
@@ -1443,13 +1758,13 @@ async function checkForUpdates(manual) {
 }
 
 /* ================================================================
-   Accounts + sync (iPhone <-> Mac). Make a free account (username + PIN,
-   no email) and what you've memorized, your place and your settings follow
+   Accounts + saving (iPhone <-> Mac). Make an account (email and PIN,
+   confirmed with a code sent to the inbox) and your ticks, your place and your settings follow
    you between devices. The app is a static site, so accounts live on a
    small server of their own (accounts-api/, a Cloudflare Worker); a login
    gives each device a session token kept in localStorage.
-   Rules: last-write-wins for settings; memorized stars merge as a UNION so
-   a star can never be lost. Fails silent, always.
+   Rules: last-write-wins for settings; for each tick the latest tap wins, so
+   none is ever lost. Saves by itself after every change; fails silent, always.
    ================================================================ */
 const ACCOUNTS_API =
   typeof location !== "undefined" && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
@@ -1492,12 +1807,13 @@ function setSession(session) {
   state.session = session;
   if (session) saveJSON(LS_SESSION, session);
   else { try { localStorage.removeItem(LS_SESSION); } catch { /* ignore */ } }
+  if (!session && acctWait && acctWait.kind === "contact") setAcctWait(null);
   renderAccountPanel();
 }
 function sessionExpired() {
   baselineKnown = false;
   setSession(null);
-  syncStatusMsg("logged out — 👤 Account to log back in");
+  syncStatusMsg("You're logged out. Tap Account to log back in.");
 }
 
 function deviceId() {
@@ -1508,16 +1824,19 @@ function deviceId() {
   return state.syncMeta.deviceId;
 }
 function syncStatusMsg(msg) {
-  if (dom.syncStatus) dom.syncStatus.textContent = "Sync: " + msg;
+  if (dom.syncStatus) dom.syncStatus.textContent = msg;
 }
-function clockHHMM(d) {
-  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+// This device's ticks, including any memorized ayah that has no time yet.
+function currentMarks() {
+  return addOldMemorized(cleanMarks(state.marks), state.memorized);
 }
 function collectSyncPayload() {
   // Union local stars with the last set we saw in the cloud so a push from one
   // device can never erase a star another device added. (lastRemoteMemorized
   // is refreshed right before every push — see pushSync.)
-  const merged = new Set([...state.memorized, ...lastRemoteMemorized]);
+  // Ayahs that were ticked and later taken off stay off.
+  const marks = currentMarks();
+  const merged = [...new Set([...state.memorized, ...lastRemoteMemorized])].filter((k) => !(marks.memorized[k] < 0));
   const spot = loadJSON(LS_LAST, null);
   // Real local reading spot? Use it (local "last read" wins).
   // Otherwise CARRY FORWARD the last real position we saw in the cloud, so an
@@ -1529,7 +1848,8 @@ function collectSyncPayload() {
     lastVerse = lastRemotePos.verse;
   }
   return {
-    memorized: [...merged],
+    memorized: merged, // also read by the first App Store version
+    marks: packMarks(marks),
     lastVerse: lastVerse, // undefined only when the cloud itself has none
     reciterId: state.reciterId,
     repeat: state.repeat,
@@ -1574,7 +1894,17 @@ async function debugDump() {
   toast("diagnostics shown ↓");
 }
 let pushTimer = null;
+let changeCount = 0;
+function setUnsaved(on) {
+  if (state.unsaved === on) return;
+  state.unsaved = on;
+  saveJSON(LS_UNSAVED, on);
+}
+// Every change saves itself. Until the account has it, the change is
+// remembered as unsaved and tried again (see syncCycle).
 function queuePush() {
+  changeCount++;
+  setUnsaved(true);
   if (!state.syncOn) return;
   clearTimeout(pushTimer);
   pushTimer = setTimeout(() => pushSync().catch(() => {}), 1500);
@@ -1583,7 +1913,7 @@ async function pushSync() {
   if (!syncReady() || state.syncBusy) return false;
   if (typeof fetch !== "function") return false;
   state.syncBusy = true;
-  syncStatusMsg("syncing…");
+  syncStatusMsg("Saving…");
   let ok = false;
   try {
     for (let attempt = 0; attempt < 3 && !ok; attempt++) {
@@ -1596,27 +1926,29 @@ async function pushSync() {
       if (baseline) applyRemote(baseline, false);
       if (!state.session) break; // the session ended during the read
       if (!baselineKnown) {
-        syncStatusMsg("sync paused — couldn't read cloud first (will retry)");
+        syncStatusMsg(NOT_SAVED);
         break;
       }
       const payload = collectSyncPayload();
+      const sent = changeCount;
       // Visible proof of what this device is writing to the cloud.
       console.log("[ayah sync] pushing", JSON.stringify(payload));
-      if (attempt === 0) syncStatusMsg("pushed " + (payload.lastVerse || "no position"));
       const r = await api("/data", { method: "PUT", body: { baseVersion: syncVersion, data: payload } });
       if (r.status === 409 && attempt < 2) continue; // your other device wrote first: re-read, merge, retry
       if (r.status === 401) { sessionExpired(); break; }
-      if (!r.ok) { syncStatusMsg(`sync failed (${r.status})`); break; }
+      if (!r.ok) { syncStatusMsg(NOT_SAVED); break; }
       syncVersion = r.data.version;
       state.syncMeta.savedAt = Date.now();
       saveJSON(LS_SYNC_META, state.syncMeta);
-      syncStatusMsg("synced " + clockHHMM(new Date()) + " → cloud ✓");
+      syncStatusMsg(SAVED);
       ok = true;
+      if (changeCount === sent) setUnsaved(false);
     }
   } catch (e) {
-    syncStatusMsg("network error (" + (e && e.message ? e.message : "fetch failed") + ") — will retry");
+    syncStatusMsg(NOT_SAVED);
   } finally {
     state.syncBusy = false;
+    if (ok && state.unsaved) queuePush(); // something changed while this was on its way
   }
   return ok;
 }
@@ -1625,19 +1957,19 @@ async function pullSync(applyPosition) {
   try {
     const r = await api("/data");
     if (r.status === 401) { sessionExpired(); return null; }
-    if (!r.ok || !r.data) { baselineKnown = false; syncStatusMsg(`pull failed (${r.status})`); return null; }
+    if (!r.ok || !r.data) { baselineKnown = false; if (state.unsaved) syncStatusMsg(NOT_SAVED); return null; }
     syncVersion = r.data.version || 0;
     baselineKnown = true; // we really read the cloud (an empty account counts: it is KNOWN empty)
     const remote = r.data.data;
     if (remote && typeof remote === "object") {
       applyRemote(remote, applyPosition);
-      syncStatusMsg("synced " + clockHHMM(new Date()));
+      if (!state.unsaved) syncStatusMsg(SAVED);
       return remote;
     }
     return null;
   } catch (e) {
     baselineKnown = false;
-    syncStatusMsg("network error (" + (e && e.message ? e.message : "fetch failed") + ") — will retry");
+    if (state.unsaved) syncStatusMsg(NOT_SAVED);
     return null;
   }
 }
@@ -1650,19 +1982,16 @@ function applyRemote(remote, applyPosition) {
     lastRemoteMemorized = new Set(remote.memorized.filter((k) => typeof k === "string"));
     saveJSON(LS_REMOTE_MEM, [...lastRemoteMemorized]);
   }
-  // Memorized stars: UNION — never lose a star either device made
-  if (Array.isArray(remote.memorized) && remote.memorized.length) {
-    const before = state.memorized.size;
-    for (const k of remote.memorized) {
-      if (typeof k === "string" && indexFromKey(k) >= 0 && indexFromKey(k) < TOTAL_VERSES) {
-        state.memorized.add(k);
-      }
-    }
-    if (state.memorized.size !== before) {
-      saveJSON(LS_MEMORIZED, [...state.memorized]);
-      renderMemorized();
-      touched = true;
-    }
+  // Ticks: for each ayah the latest tap wins (see mergeMarks), so nothing is
+  // lost and a tick taken off stays off. An older app only sends a memorized list.
+  const before = JSON.stringify(state.marks) + state.memorized.size;
+  state.marks = addOldMemorized(mergeMarks(currentMarks(), unpackMarks(remote.marks)), remote.memorized);
+  state.memorized = memorizedFrom(state.marks);
+  if (JSON.stringify(state.marks) + state.memorized.size !== before) {
+    saveMarks();
+    renderChecklist();
+    if (state.view === "page" && state.pageMode === "tick") paintPageTicks();
+    touched = true;
   }
   // Settings + position: only trust a remote that is newer than our last push
   if (remote.savedAt && remote.savedAt > (state.syncMeta.savedAt || 0)) {
@@ -1736,30 +2065,75 @@ function applyRemote(remote, applyPosition) {
   }
   if (touched) renderRead();
 }
+const SAVED = "Saved to your account ✓";
+const NOT_SAVED = "Not in your account yet. It's safe on this device and will try again by itself.";
 function refreshSyncStatus() {
-  if (!state.session) {
-    syncStatusMsg("not signed in — 👤 Account keeps your progress safe");
-  } else if (state.syncMeta.savedAt) {
-    syncStatusMsg(`on — last ${clockHHMM(new Date(state.syncMeta.savedAt))}`);
-  } else {
-    syncStatusMsg("on — first sync pending");
-  }
+  if (!state.session) syncStatusMsg("Saved on this device. An account keeps it safe if you change phones.");
+  else if (state.unsaved) syncStatusMsg(NOT_SAVED);
+  else syncStatusMsg(SAVED);
 }
 
 /* ---- Account panel (log in / create account / log out / delete) ---- */
 function acctMsg(text) {
   if (dom.acctMsg) dom.acctMsg.textContent = text || "";
 }
+// Waiting for a code from an email: { step: "verify" (new account or new email)
+// or "reset" (forgot PIN), kind, email, ticket, until }. Kept on the device,
+// because going to read the email can close the app.
+let acctWait = null;
+function setAcctWait(wait) {
+  acctWait = wait;
+  if (wait) saveJSON(LS_ACCT_WAIT, wait);
+  else { try { localStorage.removeItem(LS_ACCT_WAIT); } catch { /* ignore */ } }
+  for (const box of [dom.acctCode, dom.acctNewPin, dom.acctVerifyCode]) if (box) box.value = "";
+  renderAccountPanel();
+}
+function restoreAcctWait() {
+  const w = loadJSON(LS_ACCT_WAIT, null);
+  if (!w) return;
+  // An email being added belongs to the login that asked for it.
+  if (!(w.until > Date.now()) || (w.kind === "contact") !== !!state.session) { setAcctWait(null); return; }
+  acctWait = w;
+  if (dom.syncPanel) dom.syncPanel.classList.add("is-open");
+  // The boxes are at the bottom of the page: go back to where the person was.
+  setTimeout(() => { if (acctWait === w && dom.syncSetup && dom.syncSetup.scrollIntoView) dom.syncSetup.scrollIntoView({ block: "start" }); }, 400);
+}
+const codeUntil = () => Date.now() + 15 * 60 * 1000;
+const accountName = () => (state.session ? state.session.contact || state.session.username : "");
 function renderAccountPanel() {
-  const on = !!state.session;
-  if (dom.acctOut) dom.acctOut.hidden = on;
-  if (dom.acctIn) dom.acctIn.hidden = !on;
-  if (dom.acctName) dom.acctName.textContent = on ? state.session.username : "";
-  if (dom.syncSetup) dom.syncSetup.textContent = on ? "👤 " + state.session.username : "👤 Account";
+  const on = !!state.session, s = state.session || {};
+  if (dom.acctOut) dom.acctOut.hidden = on || !!acctWait;
+  if (dom.acctReset) dom.acctReset.hidden = !acctWait || acctWait.step !== "reset";
+  if (dom.acctVerify) dom.acctVerify.hidden = !acctWait || acctWait.step !== "verify";
+  if (dom.acctIn) dom.acctIn.hidden = !on || !!acctWait;
+  if (acctWait && dom.acctVerifyText) {
+    dom.acctVerifyText.textContent = `We sent an email to ${acctWait.email}. Type the 6-digit code from it here. It works for 15 minutes. Nothing there? Check your junk mail.`;
+    dom.acctResetText.textContent = `If ${acctWait.email} has an account, a 6-digit code is on its way. It works for 15 minutes. Check your junk mail too.`;
+  }
+  if (dom.acctName) dom.acctName.textContent = accountName();
+  if (dom.syncSetup) dom.syncSetup.textContent = on ? "👤 " + accountName() : "👤 Account";
+  if (on && dom.acctContactTitle) {
+    dom.acctContactTitle.textContent = s.hasEmail ? "Change your email" : "Add an email";
+    dom.acctContactText.textContent = s.hasEmail
+      ? "If you forget your PIN, we email you a code."
+      : "With an email, we can send you a code if you ever forget your PIN.";
+  }
+}
+// What the server says about the account, kept with the login.
+function sessionFrom(data, token) {
+  return { token, username: data.username, contact: data.contact || null, hasEmail: !!data.hasEmail };
+}
+// Logins from before emails don't know about them yet.
+async function refreshAccount() {
+  if (!state.session || state.session.hasEmail !== undefined) return;
+  const token = state.session.token;
+  const r = await api("/me");
+  if (r.ok && r.data && "hasEmail" in r.data && state.session && state.session.token === token) setSession(sessionFrom(r.data, token));
 }
 // Another person's account on this device must never inherit the previous
 // person's stars or place, so switching accounts starts from a clean slate.
 function wipeLocalSyncedData() {
+  state.marks = cleanMarks(null);
   state.memorized = new Set();
   state.lastNavAt = 0;
   state.syncMeta.savedAt = 0;
@@ -1767,46 +2141,89 @@ function wipeLocalSyncedData() {
   lastRemotePos = null;
   baselineKnown = false;
   syncVersion = 0;
-  for (const k of [LS_MEMORIZED, LS_LAST, LS_NAV_AT, LS_REMOTE_MEM, LS_REMOTE_POS]) {
+  for (const k of [LS_MARKS, LS_MEMORIZED, LS_LAST, LS_NAV_AT, LS_REMOTE_MEM, LS_REMOTE_POS]) {
     try { localStorage.removeItem(k); } catch { /* ignore */ }
   }
   saveJSON(LS_SYNC_META, state.syncMeta);
-  renderMemorized();
+  renderChecklist();
+}
+async function enterAccount(data, kind) {
+  acctMsg("");
+  const previous = loadJSON(LS_LAST_USER, null);
+  if (previous && previous !== data.username) wipeLocalSyncedData();
+  saveJSON(LS_LAST_USER, data.username);
+  setAcctWait(null);
+  setSession(sessionFrom(data, data.token));
+  toast(kind === "signup" ? "Welcome. Saving your progress…" : "Welcome back. Bringing your progress over…");
+  // If this device has a real spot it has read before, keep it — don't let
+  // another device's position teleport it. A brand-new device (no saved
+  // spot) still adopts the account's position so it starts where you left off.
+  const hasLocalSpot = !!loadJSON(LS_LAST, null);
+  await pullSync(!hasLocalSpot);
+  await pushSync(); // then write this device's state (always)
+  refreshSyncStatus();
+  if (dom.syncPanel) dom.syncPanel.classList.remove("is-open");
+}
+const NO_SERVER = "Can't reach the server. Check your connection and try again.";
+// Runs one account request with its button off, and shows what went wrong.
+async function acctRequest(button, busy, path, body, auth) {
+  if (button) button.disabled = true;
+  acctMsg(busy);
+  try {
+    const r = await api(path, { method: "POST", auth: !!auth, body });
+    if (r.ok && r.data) { acctMsg(""); return r.data; }
+    acctMsg((r.data && r.data.error) || `That didn't work (${r.status}). Try again.`);
+  } catch {
+    acctMsg(NO_SERVER);
+  } finally {
+    if (button) button.disabled = false;
+  }
+  return null;
 }
 async function authenticate(kind) {
-  const username = (dom.acctUser.value || "").trim();
+  const contact = (dom.acctUser.value || "").trim();
   const pin = (dom.acctPin.value || "").trim();
-  if (!username || !pin) { acctMsg("Enter a username and a PIN."); return; }
-  const buttons = [dom.acctLogin, dom.acctSignup];
-  buttons.forEach((b) => { if (b) b.disabled = true; });
-  acctMsg(kind === "signup" ? "Creating your account…" : "Logging in…");
-  try {
-    const r = await api("/" + kind, { method: "POST", auth: false, body: { username, pin } });
-    if (!r.ok || !r.data || !r.data.token) {
-      acctMsg((r.data && r.data.error) || `Couldn't ${kind === "signup" ? "create the account" : "log in"} (${r.status}).`);
-      return;
-    }
-    dom.acctPin.value = "";
-    acctMsg("");
-    const name = r.data.username;
-    const previous = loadJSON(LS_LAST_USER, null);
-    if (previous && previous !== name) wipeLocalSyncedData();
-    saveJSON(LS_LAST_USER, name);
-    setSession({ token: r.data.token, username: name });
-    toast(kind === "signup" ? "Welcome. Saving your progress…" : "Welcome back. Bringing your progress over…");
-    // If this device has a real spot it has read before, keep it — don't let
-    // another device's position teleport it. A brand-new device (no saved
-    // spot) still adopts the account's position so it starts where you left off.
-    const hasLocalSpot = !!loadJSON(LS_LAST, null);
-    await pullSync(!hasLocalSpot);
-    await pushSync(); // then write this device's state (always)
-    refreshSyncStatus();
-    if (dom.syncPanel) dom.syncPanel.classList.remove("is-open");
-  } catch {
-    acctMsg("Can't reach the server — check your connection and try again.");
-  } finally {
-    buttons.forEach((b) => { if (b) b.disabled = false; });
-  }
+  if (!contact || !pin) { acctMsg("Enter your email and a PIN."); return; }
+  const signup = kind === "signup";
+  const data = await acctRequest(signup ? dom.acctSignup : dom.acctLogin, signup ? "Sending you a code…" : "Logging in…", "/" + kind, { contact, pin });
+  if (!data || !(data.token || data.ticket)) return;
+  dom.acctPin.value = "";
+  if (data.ticket) setAcctWait({ step: "verify", kind: "signup", email: contact, ticket: data.ticket, until: codeUntil() });
+  else await enterAccount(data, kind).catch(() => {});
+}
+// The code from the email: finishes a new account, or an added email.
+async function confirmEmail() {
+  const code = (dom.acctVerifyCode.value || "").trim(), wait = acctWait;
+  if (!wait || !code) { acctMsg("Type the code from the email."); return; }
+  const adding = wait.kind === "contact";
+  const data = await acctRequest(dom.acctVerifySend, "Checking…", "/verify", { ticket: wait.ticket, code }, adding);
+  if (!data) return;
+  if (!adding) { if (data.token) await enterAccount(data, "signup").catch(() => {}); return; }
+  setAcctWait(null);
+  if (!state.session) return;
+  setSession(sessionFrom(data, state.session.token));
+  toast("Your email is confirmed");
+}
+async function forgotPin() {
+  const contact = (dom.acctUser.value || "").trim();
+  if (!contact) { acctMsg("Type your email in the first box, then tap Forgot your PIN."); return; }
+  if (await acctRequest(dom.acctForgot, "One moment…", "/forgot", { contact })) setAcctWait({ step: "reset", kind: "reset", email: contact, until: codeUntil() });
+}
+async function setNewPin() {
+  const code = (dom.acctCode.value || "").trim(), pin = (dom.acctNewPin.value || "").trim();
+  if (!acctWait || !code || !pin) { acctMsg("Enter the code and a new PIN."); return; }
+  const data = await acctRequest(dom.acctSetPin, "Saving your new PIN…", "/reset", { contact: acctWait.email, code, pin });
+  if (data && data.token) await enterAccount(data, "login").catch(() => {});
+}
+async function saveContact() {
+  const contact = (dom.acctContact.value || "").trim(), pin = (dom.acctContactPin.value || "").trim();
+  if (!contact || !pin) { acctMsg("Enter your email and your PIN."); return; }
+  const data = await acctRequest(dom.acctContactSave, "Sending you a code…", "/contact", { contact, pin }, true);
+  if (!data || !data.ticket || !state.session) return;
+  dom.acctContact.value = "";
+  dom.acctContactPin.value = "";
+  dom.acctContactBox.open = false;
+  setAcctWait({ step: "verify", kind: "contact", email: contact, ticket: data.ticket, until: codeUntil() });
 }
 async function logOut() {
   if (!state.session) return;
@@ -1820,7 +2237,7 @@ async function logOut() {
 async function deleteAccount() {
   const pin = (dom.acctDelPin.value || "").trim();
   if (!pin) { acctMsg("Enter your PIN to confirm."); return; }
-  if (!confirm("Delete this account and its synced copy for good? This device keeps what it has locally.")) return;
+  if (!confirm("Delete this account and everything saved in it for good? This device keeps what it has locally.")) return;
   try {
     const r = await api("/delete-account", { method: "POST", body: { pin } });
     if (!r.ok) { acctMsg((r.data && r.data.error) || `Couldn't delete (${r.status}).`); return; }
@@ -1832,10 +2249,11 @@ async function deleteAccount() {
     refreshSyncStatus();
     toast("Your account has been deleted");
   } catch {
-    acctMsg("Can't reach the server — check your connection and try again.");
+    acctMsg(NO_SERVER);
   }
 }
 function wireSync() {
+  restoreAcctWait();
   renderAccountPanel();
   if (dom.syncSetup) {
     dom.syncSetup.addEventListener("click", () => {
@@ -1845,30 +2263,17 @@ function wireSync() {
   if (dom.acctLogin) dom.acctLogin.addEventListener("click", () => authenticate("login"));
   if (dom.acctSignup) dom.acctSignup.addEventListener("click", () => authenticate("signup"));
   if (dom.acctPin) dom.acctPin.addEventListener("keydown", (e) => { if (e.key === "Enter") authenticate("login"); });
+  if (dom.acctForgot) dom.acctForgot.addEventListener("click", forgotPin);
+  if (dom.acctSetPin) dom.acctSetPin.addEventListener("click", setNewPin);
+  for (const back of [dom.acctResetBack, dom.acctVerifyBack]) if (back) back.addEventListener("click", () => { acctMsg(""); setAcctWait(null); });
+  if (dom.acctVerifySend) dom.acctVerifySend.addEventListener("click", confirmEmail);
+  if (dom.acctContactSave) dom.acctContactSave.addEventListener("click", saveContact);
+  refreshAccount().catch(() => {});
   if (dom.acctLogout) dom.acctLogout.addEventListener("click", logOut);
   if (dom.acctDelete) dom.acctDelete.addEventListener("click", deleteAccount);
-  if (dom.syncNow) {
-    dom.syncNow.addEventListener("click", async () => {
-      if (!state.session) {
-        if (dom.syncPanel) dom.syncPanel.classList.add("is-open");
-        acctMsg("Log in or create an account to sync.");
-        toast("Log in to keep your progress across devices");
-        return;
-      }
-      state.syncOn = true;
-      saveJSON(LS_SYNC_ON, true);
-      toast("Saving…");
-      // Push this device's real state first (claims the cloud, carries forward
-      // the cloud's position/stars so nothing can be erased), then pull to
-      // adopt a genuinely newer real read from the other device.
-      const pushed = await pushSync();
-      await pullSync(true);
-      if (state.session && !pushed) syncStatusMsg("couldn't save just now — check your connection and try again");
-      else refreshSyncStatus();
-    });
-  }
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) syncCycle();
+    else if (state.unsaved) pushSync().catch(() => {}); // leaving the app: save now, not in a second
   });
   setInterval(() => {
     if (!document.hidden) syncCycle();
@@ -1899,6 +2304,7 @@ function wireSync() {
    the remote was actually newer (otherwise we'd clobber it with stale data). */
 function syncCycle() {
   if (!syncReady()) return;
+  if (state.unsaved) { pushSync().catch(() => {}); return; }
   const prevSaved = state.syncMeta.savedAt || 0;
   pullSync(true).then((remote) => {
     if (remote && remote.savedAt && remote.savedAt > prevSaved) queuePush();
@@ -2171,6 +2577,7 @@ function newCheckSession(sampleRate) {
     refWords: (state.checkRefWords || []).map(normalizeArabicWord), // frozen at start
     refDisp: (state.checkRefWords || []).slice(),
     ayahOf: (state.checkAyahOf || []).slice(),
+    keyOf: (state.checkKeyOf || []).slice(),
     page: state.checkPage,
     chain: Promise.resolve(),
     tickQueued: false
@@ -2213,6 +2620,7 @@ function setCheckPageNavDisabled(disabled) {
   if (dom.checkPagePrev) dom.checkPagePrev.disabled = disabled;
   if (dom.checkPageNext) dom.checkPageNext.disabled = disabled;
   if (dom.checkPageInput) dom.checkPageInput.disabled = disabled;
+  if (dom.checkWholePage) dom.checkWholePage.disabled = disabled;
 }
 
 async function acquireCheckWakeLock() {
@@ -2405,12 +2813,13 @@ async function loadPage(pageNumber) {
 // BEGINS on a new line (a long one still wraps naturally across lines inside
 // its own row). The END of each ayah is locked together with its number
 // (nowrap) so neither the number nor a single last word can end up alone on
-// a row. Shared by the Check tab and the Memorized > Pages reader. Returns
+// a row. Shared by both halves of Page View. Returns
 // the flat word list + which ayah each word belongs to.
 function buildMushafRows(container, verses, ayahClassFn) {
   container.textContent = "";
   const allWords = [];
   const ayahOf = [];
+  const keyOf = [];
   verses.forEach((v, ayahIdx) => {
     const row = document.createElement("div");
     row.className = "ayah-row";
@@ -2436,6 +2845,7 @@ function buildMushafRows(container, verses, ayahClassFn) {
       span.textContent = w.text;
       allWords.push(w.text);
       ayahOf.push(parseKey(v.key).ayah);
+      keyOf.push(v.key);
       if (wi < tailStart) {
         group.appendChild(span);
         group.appendChild(document.createTextNode(" "));
@@ -2450,7 +2860,7 @@ function buildMushafRows(container, verses, ayahClassFn) {
     row.appendChild(group);
     container.appendChild(row);
   });
-  return { allWords, ayahOf };
+  return { allWords, ayahOf, keyOf };
 }
 
 async function renderCheckPage(pageNumber) {
@@ -2461,22 +2871,26 @@ async function renderCheckPage(pageNumber) {
   dom.checkArabic.textContent = "";
   state.checkRefWords = [];
   state.checkAyahOf = [];
+  state.checkKeyOf = [];
   clearCheckReport();
   try {
     const data = await loadPage(pageNumber);
     if (token !== checkPageToken) return; // stale response — user flipped pages again
-    dom.checkKey.textContent = `Page ${pageNumber}`;
-    const firstSurah = data.verses.length ? surahNameFor(data.verses[0].key) : "";
-    const lastSurah = data.verses.length ? surahNameFor(data.verses[data.verses.length - 1].key) : "";
-    dom.checkSurah.textContent = firstSurah === lastSurah ? firstSurah : `${firstSurah} – ${lastSurah}`;
+    const one = state.checkOnly && data.verses.find((v) => v.key === state.checkOnly);
+    if (one) data.verses = [one];
+    if (dom.checkWholePage) dom.checkWholePage.hidden = !one;
+    dom.checkKey.textContent = one ? one.key : `Page ${pageNumber}`;
+    dom.checkSurah.textContent = pageSurahs(data.verses);
     const TINT_COUNT = 6;
-    const { allWords, ayahOf } = buildMushafRows(dom.checkArabic, data.verses, (v, ayahIdx) => `ayah-tint-${ayahIdx % TINT_COUNT}`);
+    const { allWords, ayahOf, keyOf } = buildMushafRows(dom.checkArabic, data.verses, (v, ayahIdx) => `ayah-tint-${ayahIdx % TINT_COUNT}`);
     state.checkRefWords = allWords;
     state.checkAyahOf = ayahOf;
+    state.checkKeyOf = keyOf;
     dom.checkStatus.textContent = "";
   } catch (err) {
     if (token !== checkPageToken) return;
     dom.checkArabic.textContent = "—";
+    drawnRecite = null; // so coming back tries again
     dom.checkStatus.textContent = "This page didn't open. Close the app and open it again.";
   }
 }
@@ -2484,10 +2898,9 @@ async function renderCheckPage(pageNumber) {
 function goCheckPage(delta) {
   const next = Math.max(1, Math.min(TOTAL_PAGES, state.checkPage + delta));
   if (next === state.checkPage) return;
-  state.checkPage = next;
-  saveJSON(LS_CHECK_PAGE, next);
-  if (dom.checkPageInput) dom.checkPageInput.value = String(next);
-  renderCheckPage(next);
+  state.checkOnly = null;
+  showPage(next);
+  renderPageView();
 }
 
 // Paint a result. Words beyond `reached` are simply not recited yet — left
@@ -2873,6 +3286,37 @@ function buildCheckReport(alignment, refDisp, ayahOf) {
   return { mistakes, close, groups, notReached, extraWords: alignment.extraWords, reached: alignment.reached, total: alignment.total };
 }
 
+// Pure: ayahs recited from start to end with every word heard right.
+function ayahsRecitedWell(alignment, keyOf) {
+  const ok = new Map();
+  keyOf.forEach((k, i) => ok.set(k, ok.get(k) !== false && i < alignment.reached && alignment.perWord[i] === "said"));
+  return [...ok].filter(([, good]) => good).map(([k]) => k);
+}
+// Offer a Tajwid tick for what went well. The checker hears words, not tajwid
+// rules, so it says so and leaves the choice to you.
+function offerTajwidTicks(keys) {
+  const todo = keys.filter((k) => !isDone("tajwid", k));
+  if (!todo.length) return;
+  const box = document.createElement("div");
+  box.className = "cr-offer";
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "btn act-tajwid cr-tickall";
+  b.innerHTML = `${actById("tajwid").icon}<span>Tick Tajwid for ${todo.length === 1 ? "this ayah" : `these ${todo.length} ayahs`}</span>`;
+  b.addEventListener("click", () => {
+    todo.forEach((k) => setMark("tajwid", k, true));
+    box.remove();
+    renderChecklist();
+    toast(TICK_WORDS.tajwid);
+  });
+  const note = document.createElement("p");
+  note.className = "mem-sub";
+  note.textContent = "Every word was heard. This checks words, not tajwid rules, so tick it if you're happy with how you said it.";
+  box.appendChild(b);
+  box.appendChild(note);
+  dom.checkReport.insertBefore(box, dom.checkReport.children[1] || null);
+}
+
 function clearCheckReport() {
   if (dom.checkReport) { dom.checkReport.hidden = true; dom.checkReport.textContent = ""; }
 }
@@ -2953,6 +3397,7 @@ async function runMemorizationCheck() {
     dom.checkResult.hidden = false;
     dom.checkResult.textContent = checkSummaryText(a);
     renderCheckReport(buildCheckReport(a, sess.refDisp, sess.ayahOf));
+    offerTajwidTicks(ayahsRecitedWell(a, sess.keyOf));
     dom.checkStatus.textContent = "";
   } catch (err) {
     if (!sess.cancelled) dom.checkStatus.textContent = ASR_BUNDLED
@@ -3124,9 +3569,14 @@ function init() {
   dom.readSurahSelect.value = String(initChap);
   dom.readAyahSelect.value = String(parseKey(state.currentKey).ayah);
 
+  populateSurahSelect(dom.listSurah);
+  applyComfort();
+
   setView("read");
-  renderMemorized();
+  renderChecklist();
   wireEvents();
+  openLink().catch(() => {});
+  window.addEventListener("hashchange", () => openLink().catch(() => {}));
   wireSync();
   if (!IS_APP) {
     registerSW();
