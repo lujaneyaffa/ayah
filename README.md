@@ -168,4 +168,4 @@ start `npx wrangler dev --local --port 8787`, then run `node accounts-api/test.m
 2. `npx wrangler secret put RESEND_API_KEY` (typed by Lujane)
 3. `npx wrangler deploy`
 4. Push the app. The server must be first: the new app can't sign up on the old server.
-5. When App Store 1.0 is replaced, set `OLD_SIGNUP = "0"` and deploy again.
+5. Done Dec 30, 2026: `OLD_SIGNUP = "0"`, so an email is required. To run `test.mjs`, put `OLD_SIGNUP=1` in `.dev.vars`.
