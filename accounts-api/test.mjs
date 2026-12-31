@@ -45,6 +45,15 @@ const guesses = await Promise.all(Array.from({ length: 6 }, () => call("/verify"
 ok("six wrong codes at once are all refused", guesses.every((x) => x.status === 401), guesses.map((x) => x.status));
 ok("after 5 wrong codes even the right one is dead", (await call("/verify", { ticket: a.ticket, code: a.code })).status === 401);
 
+r = await call("/me", undefined, first, "GET");
+ok("the account says when it was made", r.id > 0 && Math.abs(r.joined - Date.now() / 1000) < 120, r);
+r = await call("/username", { username: "  New" + tag }, first);
+ok("change the username", r.status === 200 && r.username === "new" + tag && r.hasEmail, r);
+ok("and log in with it", (await call("/login", { contact: "new" + tag, pin: PIN })).status === 200);
+ok("someone else's username is refused", (await call("/username", { username: "old" + tag }, first)).status === 409);
+ok("an email or a silly name is refused", (await call("/username", { username: mail }, first)).status === 400 && (await call("/username", { username: "a" }, first)).status === 400);
+ok("not without logging in", (await call("/username", { username: "x" + tag })).status === 401);
+
 let n = mails().length;
 r = await call("/forgot", { contact: "nobody" + mail }); await wait(400);
 ok("unknown email: same answer, nothing sent", r.status === 200 && mails().length === n, r);

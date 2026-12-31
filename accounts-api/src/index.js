@@ -109,7 +109,7 @@ function bearer(request) {
   return m ? m[1] : null;
 }
 
-const ACCOUNT_COLUMNS = 'id, username, email, salt, iterations, pin_hash';
+const ACCOUNT_COLUMNS = 'id, username, email, salt, iterations, pin_hash, created_at';
 
 async function accountFor(request, env) {
   const token = bearer(request);
@@ -132,7 +132,7 @@ async function findAccount(env, typed) {
   return null;
 }
 // What the app may show about an account.
-const publicAccount = (a) => ({ username: a.username, contact: maskEmail(a.email), hasEmail: !!a.email });
+const publicAccount = (a) => ({ id: a.id, username: a.username, contact: maskEmail(a.email), hasEmail: !!a.email, joined: a.created_at });
 // Guesses are counted per account, so trying its email and then its username is no way around the limit.
 const guessKey = (account, typed) => (account ? `login:id:${account.id}` : `login:u:${String(typed).trim().toLowerCase().slice(0, 100)}`);
 
@@ -262,11 +262,11 @@ async function verify(request, env) {
       await env.DB.prepare('DELETE FROM resets WHERE account_id = ?').bind(account.id).run(); // a code sent to the old email stops working
       return json(request, publicAccount({ ...account, email: row.email }));
     }
-    const username = 'u-' + randomHex(8); // never shown
+    const username = 'u-' + randomHex(8), joined = nowSec(); // the app asks for a nicer name
     const res = await env.DB.prepare('INSERT INTO accounts (username, email, salt, iterations, pin_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(username, row.email, row.salt, row.iterations, row.pin_hash, nowSec())
+      .bind(username, row.email, row.salt, row.iterations, row.pin_hash, joined)
       .run();
-    return json(request, { token: await startSession(env, res.meta.last_row_id), ...publicAccount({ username, email: row.email }) }, 201);
+    return json(request, { token: await startSession(env, res.meta.last_row_id), ...publicAccount({ id: res.meta.last_row_id, username, email: row.email, created_at: joined }) }, 201);
   } catch (err) {
     if (!/UNIQUE/i.test(String(err))) throw err;
     return json(request, { error: 'Another account already uses that email.' }, 409);
@@ -297,7 +297,7 @@ async function oldSignup(request, env, body) {
     return json(request, { error: 'That username is taken.' }, 409);
   }
   await tidyUp(env);
-  return json(request, { token: await startSession(env, id), ...publicAccount({ username }) }, 201);
+  return json(request, { token: await startSession(env, id), ...publicAccount({ id, username, created_at: nowSec() }) }, 201);
 }
 
 async function login(request, env) {
@@ -401,6 +401,21 @@ async function logout(request, env) {
   return json(request, { ok: true });
 }
 
+// A username also works for logging in, so it is one of a kind.
+async function setUsername(request, env, account) {
+  const username = String((await readJson(request)).username || '').trim().toLowerCase();
+  if (!USERNAME_RE.test(username) || /^u-[0-9a-f]{16}$/.test(username)) return json(request, { error: 'Use 3 to 30 letters or numbers. Dots, dashes and underscores are fine too.' }, 400);
+  if (username === account.username) return json(request, publicAccount(account));
+  if ((await recordHit(env, `name:${account.id}`, 24 * 3600)) > 10) return json(request, { error: 'That\'s a lot of new names for one day. Try again tomorrow.' }, 429);
+  try {
+    await env.DB.prepare('UPDATE accounts SET username = ? WHERE id = ?').bind(username, account.id).run();
+  } catch (err) {
+    if (!/UNIQUE/i.test(String(err))) throw err;
+    return json(request, { error: 'That username is taken. Try another one.' }, 409);
+  }
+  return json(request, publicAccount({ ...account, username }));
+}
+
 async function getData(request, env, account) {
   const row = await env.DB.prepare('SELECT version, data, updated_at FROM sync_data WHERE account_id = ?').bind(account.id).first();
   if (!row) return json(request, { version: 0, data: null });
@@ -471,11 +486,12 @@ export default {
       if (request.method === 'POST' && pathname === '/reset') return await resetPin(request, env);
       if (request.method === 'POST' && pathname === '/logout') return await logout(request, env);
 
-      if (['/me', '/data', '/contact', '/delete-account'].includes(pathname)) {
+      if (['/me', '/data', '/contact', '/username', '/delete-account'].includes(pathname)) {
         const account = await accountFor(request, env);
         if (!account) return json(request, { error: 'unauthorized' }, 401);
         if (request.method === 'GET' && pathname === '/me') return json(request, publicAccount(account));
         if (request.method === 'POST' && pathname === '/contact') return await setContact(request, env, account);
+        if (request.method === 'POST' && pathname === '/username') return await setUsername(request, env, account);
         if (request.method === 'GET' && pathname === '/data') return await getData(request, env, account);
         if (request.method === 'PUT' && pathname === '/data') return await putData(request, env, account);
         if (request.method === 'POST' && pathname === '/delete-account') return await deleteAccount(request, env, account);
